@@ -29,7 +29,7 @@ import { LeadsView } from './components/LeadsView';
 import { LoginView } from './components/LoginView';
 import { PipelineView } from './components/PipelineView';
 import { apiFetch, formatDateTime, getToken, GOETHE_ASSETS, setToken } from './lib/api';
-import { can } from './lib/permissions';
+import { can, canOpenTab } from './lib/permissions';
 import type {
   AcademicSession,
   Branch,
@@ -55,7 +55,7 @@ interface LookupsResponse {
   counsellors: Counsellor[];
 }
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode; adminOnly?: boolean }> = [
+const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
   { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
   { id: 'leads', label: 'Student Leads', icon: <Users className="w-4 h-4" /> },
   { id: 'pipeline', label: 'Admission Pipeline', icon: <Kanban className="w-4 h-4" /> },
@@ -64,7 +64,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: React.ReactNode; admin
   { id: 'ai_assistant', label: 'AI Assistant', icon: <Sparkles className="w-4 h-4" /> },
   { id: 'communications', label: 'Communications', icon: <MessageSquare className="w-4 h-4" /> },
   { id: 'analytics', label: 'Analytics & Reports', icon: <BarChart3 className="w-4 h-4" /> },
-  { id: 'admin', label: 'Administration', icon: <Settings className="w-4 h-4" />, adminOnly: true },
+  { id: 'admin', label: 'Administration', icon: <Settings className="w-4 h-4" /> },
 ];
 
 export default function App() {
@@ -206,10 +206,13 @@ export default function App() {
     return <LoginView onSuccess={(u) => setUser(u)} dark={dark} onToggleTheme={() => setDark(!dark)} />;
   }
 
-  const visibleNav = NAV_ITEMS.filter(
-    (item) => !item.adminOnly || can(user, 'manage')
-  );
-  const activeNavTitle = visibleNav.find((n) => n.id === activeTab)?.label || 'Dashboard';
+  const visibleNav = NAV_ITEMS.filter((item) => canOpenTab(user, item.id));
+  // Never render a page the role may not open (e.g. after a role change)
+  const currentTab: NavTab = canOpenTab(user, activeTab) ? activeTab : 'dashboard';
+  const goToTab = (tab: NavTab) => {
+    if (canOpenTab(user, tab)) setActiveTab(tab);
+  };
+  const activeNavTitle = visibleNav.find((n) => n.id === currentTab)?.label || 'Dashboard';
   const unreadNotifs = notifications.filter((n) => n.is_read === 0).length;
   const urgentTasks = tasks.filter((t) => t.status !== 'Completed');
 
@@ -254,7 +257,7 @@ export default function App() {
 
         <nav className="flex-1 overflow-y-auto p-3 space-y-1">
           {visibleNav.map((item) => {
-            const active = activeTab === item.id;
+            const active = currentTab === item.id;
             return (
               <button
                 key={item.id}
@@ -379,7 +382,7 @@ export default function App() {
                             if (n.related_lead_id) {
                               setDrawerLeadId(n.related_lead_id);
                             } else if (n.link_tab) {
-                              setActiveTab(n.link_tab as NavTab);
+                              goToTab(n.link_tab as NavTab);
                             }
                             void fetchAllData();
                           }}
@@ -425,7 +428,7 @@ export default function App() {
 
         {/* Active Module Viewport */}
         <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
-          {activeTab === 'dashboard' && (
+          {currentTab === 'dashboard' && (
             <DashboardView
               analytics={analytics}
               loading={loadingData}
@@ -438,12 +441,13 @@ export default function App() {
               sessionId={sessionId}
               onSessionChange={setSessionId}
               urgentTasks={urgentTasks}
-              onNavigate={setActiveTab}
+              onNavigate={goToTab}
+              canOpenTab={(tab) => canOpenTab(user, tab)}
               onOpenLead={setDrawerLeadId}
             />
           )}
 
-          {activeTab === 'leads' && (
+          {currentTab === 'leads' && (
             <LeadsView
               currentUser={user}
               leads={leads}
@@ -462,7 +466,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'pipeline' && (
+          {currentTab === 'pipeline' && (
             <PipelineView
               currentUser={user}
               leads={leads}
@@ -471,7 +475,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'followups' && (
+          {currentTab === 'followups' && (
             <FollowUpsView
               currentUser={user}
               tasks={tasks}
@@ -482,7 +486,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'counsellors' && (
+          {currentTab === 'counsellors' && (
             <CounsellorsView
               currentUser={user}
               counsellors={analytics?.counsellor_performance || lookups.counsellors}
@@ -491,7 +495,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'ai_assistant' && (
+          {currentTab === 'ai_assistant' && (
             <AIAssistantView
               currentUser={user}
               leads={leads}
@@ -500,7 +504,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'communications' && (
+          {currentTab === 'communications' && (
             <CommunicationsView
               currentUser={user}
               leads={leads}
@@ -509,7 +513,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'analytics' && (
+          {currentTab === 'analytics' && (
             <AnalyticsView
               analytics={analytics}
               leads={leads}
@@ -518,7 +522,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'admin' && (
+          {currentTab === 'admin' && (
             <AdminView
               currentUser={user}
               onRefreshGlobal={() => void fetchAllData()}

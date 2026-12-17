@@ -141,9 +141,7 @@ const ROLES = {
   leadCreate: ['super_admin', 'admin', 'counsellor', 'marketing'],
   /** Record fee payments. */
   payments: ['super_admin', 'admin', 'counsellor', 'accountant'],
-  /** Message templates. */
-  marketing: ['super_admin', 'admin', 'marketing'],
-  /** Administration: delete leads, assign counsellors, campuses, courses, sessions, sources, campaigns, settings. */
+  /** Administration: delete leads, assign counsellors, message templates, campuses, courses, sessions, sources, campaigns, settings. */
   managers: ['super_admin', 'admin'],
 } satisfies Record<string, AuthUser['role'][]>;
 
@@ -1432,7 +1430,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ id, status });
   });
 
-  router.post('/templates', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+  router.post('/templates', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const { name, channel, subject, body, category = 'General' } = req.body as Record<string, string>;
     if (!name || !channel || !body) {
       res.status(400).json({ error: 'Template name, channel, and body are required' });
@@ -1448,7 +1446,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ id });
   });
 
-  router.delete('/templates/:id', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+  router.delete('/templates/:id', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     await db.prepare('DELETE FROM message_templates WHERE id = ?').run(Number(req.params.id));
     res.json({ ok: true });
   });

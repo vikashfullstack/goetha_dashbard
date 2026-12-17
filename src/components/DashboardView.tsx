@@ -33,6 +33,8 @@ interface DashboardViewProps {
   onSessionChange: (id: string) => void;
   urgentTasks: FollowUpTask[];
   onNavigate: (tab: NavTab) => void;
+  /** Hides shortcuts to pages the current user may not open. */
+  canOpenTab?: (tab: NavTab) => boolean;
   onOpenLead: (leadId: number) => void;
 }
 
@@ -49,6 +51,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSessionChange,
   urgentTasks,
   onNavigate,
+  canOpenTab = () => true,
   onOpenLead,
 }) => {
   const [trendMode, setTrendMode] = useState<'daily' | 'monthly'>('daily');
@@ -306,13 +309,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Live distribution across Goethe Kolleg admission milestones
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('pipeline')}
-              className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
-            >
-              Open Pipeline
-            </button>
+            {canOpenTab('pipeline') && (
+              <button
+                type="button"
+                onClick={() => onNavigate('pipeline')}
+                className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+              >
+                Open Pipeline
+              </button>
+            )}
           </div>
 
           <div className="space-y-2.5">
@@ -415,13 +420,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Admissions
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('analytics')}
-              className="text-amber-700 dark:text-amber-400 font-medium hover:underline cursor-pointer"
-            >
-              Full Analytics & Exports
-            </button>
+            {canOpenTab('analytics') && (
+              <button
+                type="button"
+                onClick={() => onNavigate('analytics')}
+                className="text-amber-700 dark:text-amber-400 font-medium hover:underline cursor-pointer"
+              >
+                Full Analytics & Exports
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -439,13 +446,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Actionable reminders ordered by due date
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('followups')}
-              className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
-            >
-              Manage Tasks
-            </button>
+            {canOpenTab('followups') && (
+              <button
+                type="button"
+                onClick={() => onNavigate('followups')}
+                className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+              >
+                Manage Tasks
+              </button>
+            )}
           </div>
 
           {urgentTasks.length === 0 ? (
@@ -499,13 +508,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Admissions yield, active workload, and daily call activity
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('counsellors')}
-              className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
-            >
-              View Team
-            </button>
+            {canOpenTab('counsellors') && (
+              <button
+                type="button"
+                onClick={() => onNavigate('counsellors')}
+                className="text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+              >
+                View Team
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto">

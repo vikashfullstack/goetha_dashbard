@@ -1,4 +1,4 @@
-import type { User, UserRole } from '../types';
+import type { NavTab, User, UserRole } from '../types';
 
 /** Display names for each role. */
 export const ROLE_LABELS: Record<UserRole, string> = {
@@ -17,8 +17,6 @@ const PERMISSIONS = {
   createLeads: ['super_admin', 'admin', 'counsellor', 'marketing'],
   /** Record fee payments. */
   recordPayments: ['super_admin', 'admin', 'counsellor', 'accountant'],
-  /** Message templates. */
-  manageMarketing: ['super_admin', 'admin', 'marketing'],
   /** Administration page; delete leads, assign counsellors. */
   manage: ['super_admin', 'admin'],
   /** Create staff accounts and enable/disable them. */
@@ -29,4 +27,16 @@ export type Permission = keyof typeof PERMISSIONS;
 
 export function can(user: Pick<User, 'role'> | null | undefined, permission: Permission): boolean {
   return !!user && (PERMISSIONS[permission] as UserRole[]).includes(user.role);
+}
+
+/** Pages a role may open. Roles not listed here can open every page except Administration. */
+const TAB_ALLOWLIST: Partial<Record<UserRole, NavTab[]>> = {
+  marketing: ['dashboard', 'leads', 'ai_assistant'],
+};
+
+export function canOpenTab(user: Pick<User, 'role'> | null | undefined, tab: NavTab): boolean {
+  if (!user) return false;
+  const allowed = TAB_ALLOWLIST[user.role];
+  if (allowed) return allowed.includes(tab);
+  return tab !== 'admin' || can(user, 'manage');
 }

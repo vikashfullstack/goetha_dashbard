@@ -36,7 +36,7 @@ export const CommunicationsView: React.FC<CommunicationsViewProps> = ({
   const [tplBody, setTplBody] = useState('');
 
   const canEdit = can(currentUser, 'workLeads');
-  const canManageTemplates = can(currentUser, 'manageMarketing');
+  const canManageTemplates = can(currentUser, 'manage');
 
   const loadComms = async () => {
     const res = await apiFetch<{ logs: CommunicationLog[]; templates: MessageTemplate[] }>(
