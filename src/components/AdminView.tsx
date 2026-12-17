@@ -5,13 +5,14 @@ import {
   Calendar,
   FileClock,
   Megaphone,
+  Trash,
   Plus,
   Settings,
   Trash2,
   Users,
 } from 'lucide-react';
 import { apiFetch, formatCurrency, formatDateTime, GOETHE_ASSETS } from '../lib/api';
-import { can, ROLE_LABELS } from '../lib/permissions';
+import { ROLE_LABELS } from '../lib/permissions';
 import type {
   AcademicSession,
   AuditLogItem,
@@ -42,8 +43,7 @@ interface AdminOverview {
 type AdminTab = 'courses' | 'users' | 'branches' | 'sessions' | 'marketing' | 'settings' | 'audit';
 
 export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlobal }) => {
-  const isManager = can(currentUser, 'manage');
-  const [tab, setTab] = useState<AdminTab>(isManager ? 'courses' : 'marketing');
+  const [tab, setTab] = useState<AdminTab>('courses');
   const [data, setData] = useState<AdminOverview | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -187,6 +187,31 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
     }
   };
 
+  const handleUpdateUser = async (u: User, changes: { role?: User['role']; is_active?: number }) => {
+    try {
+      await apiFetch(`/api/admin/users/${u.id}`, { method: 'PATCH', body: JSON.stringify(changes) });
+      flash(`${u.full_name} updated.`);
+      await loadAdmin();
+      onRefreshGlobal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update user');
+    }
+  };
+
+  const handleDeleteUser = async (u: User) => {
+    if (!window.confirm(`Delete ${u.full_name} (${u.email})? Their leads and follow-ups become unassigned. This cannot be undone.`)) {
+      return;
+    }
+    try {
+      await apiFetch(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+      flash(`${u.full_name} deleted.`);
+      await loadAdmin();
+      onRefreshGlobal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete user');
+    }
+  };
+
   const handleCreateBranch = async (e: React.FormEvent) => {
     e.preventDefault();
     await apiFetch('/api/admin/branches', {
@@ -263,15 +288,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
         <div className="flex flex-wrap items-center gap-1">
           {(
             [
-              { id: 'courses', label: 'Courses Catalog', icon: <BookOpen className="w-3.5 h-3.5" />, managerOnly: true },
-              { id: 'users', label: 'Users & Roles', icon: <Users className="w-3.5 h-3.5" />, managerOnly: true },
-              { id: 'branches', label: 'Campuses', icon: <Building2 className="w-3.5 h-3.5" />, managerOnly: true },
-              { id: 'sessions', label: 'Sessions', icon: <Calendar className="w-3.5 h-3.5" />, managerOnly: true },
-              { id: 'marketing', label: 'Sources & Campaigns', icon: <Megaphone className="w-3.5 h-3.5" />, managerOnly: false },
-              { id: 'settings', label: 'Notifications', icon: <Settings className="w-3.5 h-3.5" />, managerOnly: true },
-              { id: 'audit', label: 'Audit Logs', icon: <FileClock className="w-3.5 h-3.5" />, managerOnly: true },
+              { id: 'courses', label: 'Courses Catalog', icon: <BookOpen className="w-3.5 h-3.5" /> },
+              { id: 'users', label: 'Users & Roles', icon: <Users className="w-3.5 h-3.5" /> },
+              { id: 'branches', label: 'Campuses', icon: <Building2 className="w-3.5 h-3.5" /> },
+              { id: 'sessions', label: 'Sessions', icon: <Calendar className="w-3.5 h-3.5" /> },
+              { id: 'marketing', label: 'Sources & Campaigns', icon: <Megaphone className="w-3.5 h-3.5" /> },
+              { id: 'settings', label: 'Notifications', icon: <Settings className="w-3.5 h-3.5" /> },
+              { id: 'audit', label: 'Audit Logs', icon: <FileClock className="w-3.5 h-3.5" /> },
             ] as const
-          ).filter((t) => isManager || !t.managerOnly).map((t) => (
+          ).map((t) => (
             <button
               key={t.id}
               type="button"
@@ -450,6 +475,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
                       <th className="p-3">Role</th>
                       <th className="p-3">Campus</th>
                       <th className="p-3 text-right">Status</th>
+                      {isSuperAdmin && <th className="p-3 w-10" aria-label="Actions" />}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -459,19 +485,30 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
                           <div className="font-semibold">{u.full_name}</div>
                           <div className="text-[11px] text-slate-500">{u.email}</div>
                         </td>
-                        <td className="p-3">{ROLE_LABELS[u.role] ?? u.role}</td>
+                        <td className="p-3">
+                          {isSuperAdmin && u.id !== currentUser.id ? (
+                            <select
+                              value={u.role}
+                              onChange={(e) => void handleUpdateUser(u, { role: e.target.value as User['role'] })}
+                              aria-label={`Role for ${u.full_name}`}
+                              className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px]"
+                            >
+                              {(Object.keys(ROLE_LABELS) as User['role'][]).map((r) => (
+                                <option key={r} value={r}>
+                                  {ROLE_LABELS[r]}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            ROLE_LABELS[u.role] ?? u.role
+                          )}
+                        </td>
                         <td className="p-3 text-slate-500">{u.branch_name || 'All Campuses'}</td>
                         <td className="p-3 text-right">
-                          {isSuperAdmin ? (
+                          {isSuperAdmin && u.id !== currentUser.id ? (
                             <button
                               type="button"
-                              onClick={async () => {
-                                await apiFetch(`/api/admin/users/${u.id}`, {
-                                  method: 'PATCH',
-                                  body: JSON.stringify({ is_active: u.is_active ? 0 : 1, branch_id: u.branch_id }),
-                                });
-                                void loadAdmin();
-                              }}
+                              onClick={() => void handleUpdateUser(u, { is_active: u.is_active ? 0 : 1 })}
                               className={`px-2.5 py-1 rounded border text-[11px] cursor-pointer ${
                                 u.is_active
                                   ? 'border-emerald-200 text-emerald-700 dark:border-emerald-800 dark:text-emerald-400'
@@ -484,6 +521,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
                             <span>{u.is_active ? 'Active' : 'Disabled'}</span>
                           )}
                         </td>
+                        {isSuperAdmin && (
+                          <td className="p-3 text-right">
+                            {u.id !== currentUser.id && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteUser(u)}
+                                title={`Delete ${u.full_name}`}
+                                aria-label={`Delete ${u.full_name}`}
+                                className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              >
+                                <Trash className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>

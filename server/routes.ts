@@ -141,11 +141,18 @@ const ROLES = {
   leadCreate: ['super_admin', 'admin', 'counsellor', 'marketing'],
   /** Record fee payments. */
   payments: ['super_admin', 'admin', 'counsellor', 'accountant'],
-  /** Message templates, lead sources and campaigns. */
+  /** Message templates. */
   marketing: ['super_admin', 'admin', 'marketing'],
-  /** Delete leads, assign counsellors, campuses, courses, sessions, settings. */
+  /** Administration: delete leads, assign counsellors, campuses, courses, sessions, sources, campaigns, settings. */
   managers: ['super_admin', 'admin'],
 } satisfies Record<string, AuthUser['role'][]>;
+
+const VALID_ROLES = new Set<string>(['super_admin', 'admin', 'counsellor', 'accountant', 'marketing']);
+
+async function countActiveSuperAdmins(): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'super_admin' AND is_active = 1").get() as { n: number };
+  return row.n;
+}
 
 function requireRoles(...roles: AuthUser['role'][]) {
   return (req: AuthedRequest, res: Response, next: NextFunction): void => {
@@ -1070,9 +1077,9 @@ export function createApiRouter(): Router {
     `).all(leadId);
 
     const communications = await db.prepare(`
-      SELECT cl.*, u.full_name as user_name
+      SELECT cl.*, COALESCE(u.full_name, 'Deleted user') as user_name
       FROM communication_logs cl
-      JOIN users u ON u.id = cl.user_id
+      LEFT JOIN users u ON u.id = cl.user_id
       WHERE cl.lead_id = ?
       ORDER BY cl.created_at DESC
     `).all(leadId);
@@ -1348,11 +1355,11 @@ export function createApiRouter(): Router {
     }
 
     const logs = await db.prepare(`
-      SELECT cl.*, s.full_name as student_name, s.student_uid, u.full_name as user_name
+      SELECT cl.*, s.full_name as student_name, s.student_uid, COALESCE(u.full_name, 'Deleted user') as user_name
       FROM communication_logs cl
       JOIN leads l ON l.id = cl.lead_id
       JOIN students s ON s.id = l.student_id
-      JOIN users u ON u.id = cl.user_id
+      LEFT JOIN users u ON u.id = cl.user_id
       WHERE ${conds.join(' AND ')}
       ORDER BY cl.created_at DESC
       LIMIT 150
@@ -1668,15 +1675,11 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
   });
 
   // ---------------- Administration ----------------
-  router.get('/admin/overview', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+  router.get('/admin/overview', requireAuth, requireRoles(...ROLES.managers), async (_req: AuthedRequest, res: Response) => {
     const sources = await db.prepare('SELECT * FROM lead_sources ORDER BY id').all();
     const campaigns = await db.prepare(`
       SELECT cmp.*, ls.name as source_name FROM campaigns cmp LEFT JOIN lead_sources ls ON ls.id = cmp.source_id ORDER BY cmp.id
     `).all();
-    if (req.user?.role === 'marketing') {
-      res.json({ users: [], branches: [], courses: [], sessions: [], sources, campaigns, settings: null, audit_logs: [] });
-      return;
-    }
     const users = await db.prepare(`
       SELECT u.id, u.email, u.full_name, u.role, u.avatar_url, u.branch_id, b.name as branch_name, u.is_active, u.created_at
       FROM users u
@@ -1694,7 +1697,7 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
     res.json({ users, branches, courses, sessions, sources, campaigns, settings, audit_logs });
   });
 
-  router.post('/admin/sources', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+  router.post('/admin/sources', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const { name, channel_type } = req.body as { name?: string; channel_type?: string };
     if (!name?.trim() || !channel_type?.trim()) {
       res.status(400).json({ error: 'Source name and channel type are required' });
@@ -1706,7 +1709,7 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
     res.status(201).json({ id });
   });
 
-  router.post('/admin/campaigns', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+  router.post('/admin/campaigns', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const { name, code, source_id, budget, start_date, end_date } = req.body as Record<string, unknown>;
     if (!String(name ?? '').trim() || !String(code ?? '').trim() || !source_id || !start_date || !end_date) {
       res.status(400).json({ error: 'Name, code, source, start date and end date are required' });
@@ -1724,7 +1727,7 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
     }
   });
 
-  router.patch('/admin/campaigns/:id', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+  router.patch('/admin/campaigns/:id', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const status = String((req.body as { status?: string }).status ?? '');
     if (!['Active', 'Paused', 'Completed'].includes(status)) {
       res.status(400).json({ error: 'Status must be Active, Paused or Completed' });
@@ -1744,6 +1747,10 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
     }
     if (password.length < 8) {
       res.status(400).json({ error: 'Password must be at least 8 characters' });
+      return;
+    }
+    if (!VALID_ROLES.has(role)) {
+      res.status(400).json({ error: 'Unknown role' });
       return;
     }
     try {
@@ -1771,14 +1778,74 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
   router.patch('/admin/users/:id', requireAuth, requireRoles('super_admin'), async (req: AuthedRequest, res: Response) => {
     const userId = Number(req.params.id);
     const { role, is_active, branch_id } = req.body as { role?: string; is_active?: number; branch_id?: number | null };
-    await db.prepare(`
-      UPDATE users SET
-        role = COALESCE(?, role),
-        is_active = COALESCE(?, is_active),
-        branch_id = ?
-      WHERE id = ?
-    `).run(role || null, is_active !== undefined ? is_active : null, branch_id ?? null, userId);
-    await writeAudit(req.user, 'UPDATE_USER', 'user', userId, `Updated user #${userId} role/status`);
+    const target = await db.prepare('SELECT id, role, branch_id FROM users WHERE id = ?').get(userId) as
+      | { id: number; role: string; branch_id: number | null }
+      | undefined;
+    if (!target) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    if (role && !VALID_ROLES.has(role)) {
+      res.status(400).json({ error: 'Unknown role' });
+      return;
+    }
+    const losesSuperAdmin = target.role === 'super_admin' && ((role && role !== 'super_admin') || is_active === 0);
+    if (losesSuperAdmin && (await countActiveSuperAdmins()) <= 1) {
+      res.status(400).json({ error: 'There must always be at least one active Super Admin' });
+      return;
+    }
+    if (userId === req.user?.id && (role && role !== req.user.role || is_active === 0)) {
+      res.status(400).json({ error: 'You cannot change your own role or disable your own account' });
+      return;
+    }
+
+    await db.transaction(async () => {
+      await db.prepare(`
+        UPDATE users SET
+          role = COALESCE(?, role),
+          is_active = COALESCE(?, is_active),
+          branch_id = ?
+        WHERE id = ?
+      `).run(role || null, is_active !== undefined ? is_active : null, branch_id === undefined ? target.branch_id : branch_id, userId);
+
+      // Counsellors and admins need a counsellor profile to be assigned leads
+      if (role === 'counsellor' || role === 'admin') {
+        const hasProfile = await db.prepare('SELECT id FROM counsellors WHERE user_id = ?').get(userId);
+        if (!hasProfile) {
+          await db.prepare(`
+            INSERT INTO counsellors (user_id, employee_code, specialization, branch_id) VALUES (?, ?, 'Admissions Counselling', ?)
+          `).run(userId, `GK-${100 + userId}`, target.branch_id);
+        }
+      }
+      await writeAudit(req.user, 'UPDATE_USER', 'user', userId, `Updated user #${userId}${role ? ` role to ${role}` : ''}${is_active !== undefined ? ` (${is_active ? 'enabled' : 'disabled'})` : ''}`);
+    })();
+    broadcastEvent('lookups_updated', {});
+    res.json({ ok: true });
+  });
+
+  router.delete('/admin/users/:id', requireAuth, requireRoles('super_admin'), async (req: AuthedRequest, res: Response) => {
+    const userId = Number(req.params.id);
+    const target = await db.prepare('SELECT id, role, full_name, email FROM users WHERE id = ?').get(userId) as
+      | { id: number; role: string; full_name: string; email: string }
+      | undefined;
+    if (!target) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    if (userId === req.user?.id) {
+      res.status(400).json({ error: 'You cannot delete your own account' });
+      return;
+    }
+    if (target.role === 'super_admin' && (await countActiveSuperAdmins()) <= 1) {
+      res.status(400).json({ error: 'There must always be at least one active Super Admin' });
+      return;
+    }
+    // Their leads and follow-ups become unassigned; message history and audit entries are kept
+    await db.transaction(async () => {
+      await db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+      await writeAudit(req.user, 'DELETE_USER', 'user', userId, `Deleted user ${target.full_name} (${target.email}, ${target.role})`);
+    })();
+    broadcastEvent('lookups_updated', {});
     res.json({ ok: true });
   });
 

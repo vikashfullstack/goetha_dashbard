@@ -283,7 +283,7 @@ export async function initDatabase(): Promise<void> {
     CREATE TABLE IF NOT EXISTS communication_logs (
       id SERIAL PRIMARY KEY,
       lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
-      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       channel TEXT NOT NULL CHECK(channel IN ('WhatsApp', 'Email', 'Call', 'SMS')),
       direction TEXT NOT NULL DEFAULT 'Outbound' CHECK(direction IN ('Outbound', 'Inbound')),
       subject TEXT,
@@ -400,6 +400,12 @@ export async function initDatabase(): Promise<void> {
     UPDATE users SET role = 'accountant', is_active = 0 WHERE role = 'viewer';
     ALTER TABLE users ADD CONSTRAINT users_role_check
       CHECK (role IN ('super_admin', 'admin', 'counsellor', 'accountant', 'marketing'));
+
+    -- Deleting a staff user keeps the messages they logged (author shown as "Deleted user")
+    ALTER TABLE communication_logs ALTER COLUMN user_id DROP NOT NULL;
+    ALTER TABLE communication_logs DROP CONSTRAINT IF EXISTS communication_logs_user_id_fkey;
+    ALTER TABLE communication_logs ADD CONSTRAINT communication_logs_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL;
 
     -- Campus, lead source and academic session are optional on a lead
     ALTER TABLE leads ALTER COLUMN branch_id DROP NOT NULL;

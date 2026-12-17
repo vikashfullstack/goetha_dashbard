@@ -17,9 +17,9 @@ const PERMISSIONS = {
   createLeads: ['super_admin', 'admin', 'counsellor', 'marketing'],
   /** Record fee payments. */
   recordPayments: ['super_admin', 'admin', 'counsellor', 'accountant'],
-  /** Message templates, lead sources and campaigns. */
+  /** Message templates. */
   manageMarketing: ['super_admin', 'admin', 'marketing'],
-  /** Delete leads, assign counsellors, campuses, courses, sessions, settings. */
+  /** Administration page; delete leads, assign counsellors. */
   manage: ['super_admin', 'admin'],
   /** Create staff accounts and enable/disable them. */
   manageUsers: ['super_admin'],

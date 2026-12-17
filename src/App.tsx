@@ -207,7 +207,7 @@ export default function App() {
   }
 
   const visibleNav = NAV_ITEMS.filter(
-    (item) => !item.adminOnly || can(user, 'manageMarketing')
+    (item) => !item.adminOnly || can(user, 'manage')
   );
   const activeNavTitle = visibleNav.find((n) => n.id === activeTab)?.label || 'Dashboard';
   const unreadNotifs = notifications.filter((n) => n.is_read === 0).length;
