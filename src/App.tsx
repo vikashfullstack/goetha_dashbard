@@ -442,6 +442,8 @@ export default function App() {
               onSessionChange={setSessionId}
               urgentTasks={urgentTasks}
               onNavigate={goToTab}
+              showFinance={can(user, 'viewFinance')}
+              ownLeadsOnly={user.role === 'marketing'}
               canOpenTab={(tab) => canOpenTab(user, tab)}
               onOpenLead={setDrawerLeadId}
             />

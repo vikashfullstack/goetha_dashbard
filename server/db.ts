@@ -411,6 +411,12 @@ export async function initDatabase(): Promise<void> {
     ALTER TABLE leads ALTER COLUMN branch_id DROP NOT NULL;
     ALTER TABLE leads ALTER COLUMN source_id DROP NOT NULL;
     ALTER TABLE leads ALTER COLUMN session_id DROP NOT NULL;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS created_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    UPDATE leads l SET created_by = h.changed_by_user_id
+      FROM admission_history h
+      WHERE l.created_by IS NULL AND h.lead_id = l.id AND h.from_stage IS NULL
+        AND h.changed_by_user_id IS NOT NULL AND EXISTS (SELECT 1 FROM users u WHERE u.id = h.changed_by_user_id);
+    CREATE INDEX IF NOT EXISTS idx_leads_created_by ON leads(created_by);
 
     INSERT INTO lead_courses (lead_id, course_id)
       SELECT id, course_id FROM leads

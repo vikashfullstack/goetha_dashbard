@@ -35,6 +35,10 @@ interface DashboardViewProps {
   onNavigate: (tab: NavTab) => void;
   /** Hides shortcuts to pages the current user may not open. */
   canOpenTab?: (tab: NavTab) => boolean;
+  /** Show fee revenue; false for roles without finance access. */
+  showFinance?: boolean;
+  /** Marketing view: only their own onboarded leads; hides follow-ups, funnel, velocity and counsellor panels. */
+  ownLeadsOnly?: boolean;
   onOpenLead: (leadId: number) => void;
 }
 
@@ -52,6 +56,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   urgentTasks,
   onNavigate,
   canOpenTab = () => true,
+  showFinance = true,
+  ownLeadsOnly = false,
   onOpenLead,
 }) => {
   const [trendMode, setTrendMode] = useState<'daily' | 'monthly'>('daily');
@@ -158,7 +164,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Primary KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${['xl:grid-cols-3', 'xl:grid-cols-4', 'xl:grid-cols-5'][(showFinance ? 1 : 0) + (ownLeadsOnly ? 0 : 1)]} gap-4`}>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Total Enquiries</span>
@@ -186,19 +192,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Fee Revenue Collected</span>
-            <IndianRupee className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+        {showFinance && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+              <span>Fee Revenue Collected</span>
+              <IndianRupee className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
+              {formatCurrency(s.revenue_collected)}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Paid receipts across courses
+            </div>
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-            {formatCurrency(s.revenue_collected)}
-          </div>
-          <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            Paid receipts across courses
-          </div>
-        </div>
+        )}
 
+        {!ownLeadsOnly && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Pending Follow-ups</span>
@@ -217,6 +226,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </div>
         </div>
+        )}
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
@@ -296,6 +306,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
+      {!ownLeadsOnly && (
+      <>
       {/* Admission Funnel & Daily/Monthly Velocity */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* 11-Stage Funnel */}
@@ -560,6 +572,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 };

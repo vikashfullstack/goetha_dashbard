@@ -17,6 +17,8 @@ const PERMISSIONS = {
   createLeads: ['super_admin', 'admin', 'counsellor', 'marketing'],
   /** Record fee payments. */
   recordPayments: ['super_admin', 'admin', 'counsellor', 'accountant'],
+  /** See money: fees, payments, revenue, campaign budgets. Mirrors ROLES.finance on the server. */
+  viewFinance: ['super_admin', 'admin', 'counsellor', 'accountant'],
   /** Administration page; delete leads, assign counsellors. */
   manage: ['super_admin', 'admin'],
   /** Create staff accounts and enable/disable them. */

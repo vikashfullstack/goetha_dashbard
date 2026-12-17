@@ -66,6 +66,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
 
   const canEdit = can(currentUser, 'workLeads');
   const canRecordPayments = can(currentUser, 'recordPayments');
+  const showFinance = can(currentUser, 'viewFinance');
 
   const loadDetail = async (id: number) => {
     setLoading(true);
@@ -248,7 +249,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                   { id: 'overview', label: 'Profile' },
                   { id: 'comms', label: `Comms (${data.communications.length})` },
                   { id: 'tasks', label: `Tasks (${data.tasks.length})` },
-                  { id: 'admissions', label: 'App & Fees' },
+                  { id: 'admissions', label: showFinance ? 'App & Fees' : 'Application' },
                 ] as const
               ).map((t) => (
                 <button
@@ -292,9 +293,11 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] uppercase text-slate-500">Campus & Fee</div>
+                      <div className="text-[10px] uppercase text-slate-500">{showFinance ? 'Campus & Fee' : 'Campus'}</div>
                       <div className="font-medium mt-0.5">
-                        {data.lead.branch_name ? `${data.lead.branch_name} · ` : ''}{formatCurrency(data.lead.tuition_fee || 0)}
+                        {showFinance
+                          ? `${data.lead.branch_name ? `${data.lead.branch_name} · ` : ''}${formatCurrency(data.lead.tuition_fee || 0)}`
+                          : data.lead.branch_name || '—'}
                       </div>
                     </div>
                     <div>
@@ -546,56 +549,58 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                   </div>
 
                   {/* Payments */}
-                  <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-3">
-                    <div className="font-semibold flex items-center gap-1.5">
-                      <CreditCard className="w-3.5 h-3.5 text-amber-600" />
-                      Fee Payments Ledger (INR)
-                    </div>
-                    {canRecordPayments && (
-                      <form onSubmit={handleRecordPayment} className="flex flex-wrap gap-2">
-                        <select
-                          value={payType}
-                          onChange={(e) =>
-                            setPayType(e.target.value as 'Application Fee' | 'Registration Deposit' | 'Tuition Installment')
-                          }
-                          className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                        >
-                          <option value="Application Fee">Application Fee</option>
-                          <option value="Registration Deposit">Registration Deposit</option>
-                          <option value="Tuition Installment">Tuition Installment</option>
-                        </select>
-                        <input
-                          type="number"
-                          min={100}
-                          required
-                          value={payAmount}
-                          onChange={(e) => setPayAmount(e.target.value)}
-                          className="w-28 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
-                        />
-                        <button type="submit" className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium cursor-pointer">
-                          Record Payment
-                        </button>
-                      </form>
-                    )}
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {data.payments.map((p) => (
-                        <div key={p.id} className="py-2 flex items-center justify-between">
-                          <div>
-                            <div className="font-medium">{p.payment_type}</div>
-                            <div className="font-mono text-[10px] text-slate-400">
-                              {p.receipt_no} · {p.payment_method}
+                  {showFinance && (
+                    <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-3">
+                      <div className="font-semibold flex items-center gap-1.5">
+                        <CreditCard className="w-3.5 h-3.5 text-amber-600" />
+                        Fee Payments Ledger (INR)
+                      </div>
+                      {canRecordPayments && (
+                        <form onSubmit={handleRecordPayment} className="flex flex-wrap gap-2">
+                          <select
+                            value={payType}
+                            onChange={(e) =>
+                              setPayType(e.target.value as 'Application Fee' | 'Registration Deposit' | 'Tuition Installment')
+                            }
+                            className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                          >
+                            <option value="Application Fee">Application Fee</option>
+                            <option value="Registration Deposit">Registration Deposit</option>
+                            <option value="Tuition Installment">Tuition Installment</option>
+                          </select>
+                          <input
+                            type="number"
+                            min={100}
+                            required
+                            value={payAmount}
+                            onChange={(e) => setPayAmount(e.target.value)}
+                            className="w-28 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                          />
+                          <button type="submit" className="px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium cursor-pointer">
+                            Record Payment
+                          </button>
+                        </form>
+                      )}
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {data.payments.map((p) => (
+                          <div key={p.id} className="py-2 flex items-center justify-between">
+                            <div>
+                              <div className="font-medium">{p.payment_type}</div>
+                              <div className="font-mono text-[10px] text-slate-400">
+                                {p.receipt_no} · {p.payment_method}
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                                {formatCurrency(p.amount)}
+                              </div>
+                              <div className="text-[10px] text-slate-400">{p.status}</div>
                             </div>
                           </div>
-                          <div className="text-right">
-                            <div className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
-                              {formatCurrency(p.amount)}
-                            </div>
-                            <div className="text-[10px] text-slate-400">{p.status}</div>
-                          </div>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
             </>

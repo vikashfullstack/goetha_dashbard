@@ -141,11 +141,22 @@ const ROLES = {
   leadCreate: ['super_admin', 'admin', 'counsellor', 'marketing'],
   /** Record fee payments. */
   payments: ['super_admin', 'admin', 'counsellor', 'accountant'],
+  /** See money: fees, payments, revenue, campaign budgets. Marketing does not. */
+  finance: ['super_admin', 'admin', 'counsellor', 'accountant'],
   /** Administration: delete leads, assign counsellors, message templates, campuses, courses, sessions, sources, campaigns, settings. */
   managers: ['super_admin', 'admin'],
 } satisfies Record<string, AuthUser['role'][]>;
 
 const VALID_ROLES = new Set<string>(['super_admin', 'admin', 'counsellor', 'accountant', 'marketing']);
+
+function canSeeFinance(user: AuthUser | undefined): boolean {
+  return !!user && (ROLES.finance as AuthUser['role'][]).includes(user.role);
+}
+
+/** Marketing users only ever see leads they onboarded themselves. */
+function onlyOwnLeads(user: AuthUser | undefined): user is AuthUser {
+  return user?.role === 'marketing';
+}
 
 async function countActiveSuperAdmins(): Promise<number> {
   const row = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'super_admin' AND is_active = 1").get() as { n: number };
@@ -285,7 +296,7 @@ export function createApiRouter(): Router {
   });
 
   // ---------------- Reference Lookups ----------------
-  router.get('/lookups', requireAuth, async (_req: AuthedRequest, res: Response) => {
+  router.get('/lookups', requireAuth, async (req: AuthedRequest, res: Response) => {
     const branches = await db.prepare('SELECT * FROM branches ORDER BY name').all();
     const sessions = await db.prepare('SELECT * FROM academic_sessions ORDER BY is_current DESC, start_date DESC').all();
     const courses = await db.prepare(`
@@ -310,6 +321,11 @@ export function createApiRouter(): Router {
       ORDER BY u.full_name
     `).all();
 
+    if (!canSeeFinance(req.user)) {
+      for (const c of courses as Array<Record<string, unknown>>) c.tuition_fee = null;
+      for (const c of campaigns as Array<Record<string, unknown>>) c.budget = null;
+    }
+
     res.json({ branches, sessions, courses, sources, campaigns, counsellors });
   });
 
@@ -333,6 +349,12 @@ export function createApiRouter(): Router {
     } else if (req.user?.role === 'counsellor' && req.user.counsellor_id) {
       conditions.push('l.counsellor_id = ?');
       params.push(req.user.counsellor_id);
+    }
+    // Marketing sees only the leads they onboarded, and no pipeline/team details
+    const isMarketing = req.user?.role === 'marketing';
+    if (isMarketing) {
+      conditions.push('l.created_by = ?');
+      params.push(req.user!.id);
     }
 
     const whereSql = conditions.join(' AND ');
@@ -375,6 +397,10 @@ export function createApiRouter(): Router {
       taskConds.push('f.counsellor_id = ?');
       taskParams.push(req.user.counsellor_id);
     }
+    if (isMarketing) {
+      taskConds.push('f.lead_id IN (SELECT id FROM leads WHERE created_by = ?)');
+      taskParams.push(req.user!.id);
+    }
     const tasks = await db.prepare(`SELECT status, due_at FROM follow_up_tasks f WHERE ${taskConds.join(' AND ')}`).all(...taskParams) as Array<{
       status: string;
       due_at: string;
@@ -385,8 +411,10 @@ export function createApiRouter(): Router {
       (t) => t.status === 'Overdue' || (t.status === 'Pending' && t.due_at < nowIso)
     ).length;
 
-    const sample_count = (await db.prepare('SELECT COUNT(*) as c FROM leads WHERE is_sample = 1').get() as { c: number }).c;
-    const real_count = (await db.prepare('SELECT COUNT(*) as c FROM leads WHERE is_sample = 0').get() as { c: number }).c;
+    const ownerSql = isMarketing ? ' AND created_by = ?' : '';
+    const ownerParams = isMarketing ? [req.user!.id] : [];
+    const sample_count = (await db.prepare(`SELECT COUNT(*) as c FROM leads WHERE is_sample = 1${ownerSql}`).get(...ownerParams) as { c: number }).c;
+    const real_count = (await db.prepare(`SELECT COUNT(*) as c FROM leads WHERE is_sample = 0${ownerSql}`).get(...ownerParams) as { c: number }).c;
 
     const revenueRow = await db.prepare(`
       SELECT COALESCE(SUM(p.amount), 0) as total
@@ -525,7 +553,7 @@ export function createApiRouter(): Router {
     const scopeLeadFilter = buildScopeWhere(scope, 'l');
     const todayPrefix = new Date().toISOString().slice(0, 10);
 
-    const counsellor_performance = (await Promise.all(counsellorRows.map(async (c) => {
+    const counsellor_performance = isMarketing ? [] : (await Promise.all(counsellorRows.map(async (c) => {
       const cLeads = await db.prepare(`SELECT stage FROM leads l WHERE l.counsellor_id = ? AND ${scopeLeadFilter}`).all(c.id) as Array<{ stage: string }>;
       const total_leads = cLeads.length;
       const admitted_count = cLeads.filter((x) => x.stage === 'Admitted').length;
@@ -570,11 +598,11 @@ export function createApiRouter(): Router {
         overdue_followups,
         sample_count,
         real_count,
-        revenue_collected: revenueRow.total,
+        revenue_collected: canSeeFinance(req.user) ? revenueRow.total : null,
       },
-      funnel,
-      daily_trend,
-      monthly_trend,
+      funnel: isMarketing ? [] : funnel,
+      daily_trend: isMarketing ? [] : daily_trend,
+      monthly_trend: isMarketing ? [] : monthly_trend,
       source_breakdown,
       course_breakdown,
       branch_breakdown,
@@ -592,6 +620,10 @@ export function createApiRouter(): Router {
     if (req.user?.role === 'counsellor' && req.user.counsellor_id) {
       conds.push('(l.counsellor_id = ? OR l.counsellor_id IS NULL)');
       params.push(req.user.counsellor_id);
+    }
+    if (onlyOwnLeads(req.user)) {
+      conds.push('l.created_by = ?');
+      params.push(req.user.id);
     }
     if (stage !== 'all') {
       conds.push('l.stage = ?');
@@ -645,6 +677,9 @@ export function createApiRouter(): Router {
       ORDER BY l.updated_at DESC, l.id DESC
     `).all(...params);
 
+    if (!canSeeFinance(req.user)) {
+      for (const r of rows as Array<Record<string, unknown>>) r.tuition_fee = null;
+    }
     res.json({ leads: rows });
   });
 
@@ -738,13 +773,13 @@ export function createApiRouter(): Router {
         INSERT INTO leads (
           student_id, course_id, branch_id, counsellor_id, source_id, campaign_id, session_id,
           stage, priority, classification, lead_score, notes, next_followup_at,
-          is_sample, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          is_sample, created_at, updated_at, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         stId, courseId, branchId, counsellorId, sourceId, campaignId, sessionId,
         stage, priority, classification, Number(body.lead_score) || 65,
         body.notes ? String(body.notes) : null,
-        nextFollow, isSample, now, now
+        nextFollow, isSample, now, now, req.user?.id ?? null
       )).lastInsertRowid;
 
       await setLeadCourses(Number(leadId), courseIds);
@@ -1006,9 +1041,9 @@ export function createApiRouter(): Router {
         `).run(uid, name, email, phone, r.city || null, r.guardian_name || null, r.guardian_phone || null, r.qualification || null, r.gpa || null, now, now)).lastInsertRowid;
 
         const leadId = (await db.prepare(`
-          INSERT INTO leads (student_id, course_id, branch_id, counsellor_id, source_id, session_id, stage, priority, classification, lead_score, notes, is_sample, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, 'New Lead', 'Medium', 'Warm', 60, ?, 0, ?, ?)
-        `).run(stId, defaultCourse, defaultBranch, req.user?.counsellor_id ?? null, defaultSource, defaultSession, r.notes || 'Imported institutional batch record', now, now)).lastInsertRowid;
+          INSERT INTO leads (student_id, course_id, branch_id, counsellor_id, source_id, session_id, stage, priority, classification, lead_score, notes, is_sample, created_at, updated_at, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, 'New Lead', 'Medium', 'Warm', 60, ?, 0, ?, ?, ?)
+        `).run(stId, defaultCourse, defaultBranch, req.user?.counsellor_id ?? null, defaultSource, defaultSession, r.notes || 'Imported institutional batch record', now, now, req.user?.id ?? null)).lastInsertRowid;
 
         await setLeadCourses(Number(leadId), [defaultCourse]);
 
@@ -1050,9 +1085,9 @@ export function createApiRouter(): Router {
       LEFT JOIN campaigns cmp ON cmp.id = l.campaign_id
       LEFT JOIN academic_sessions ses ON ses.id = l.session_id
       WHERE l.id = ?
-    `).get(leadId);
+    `).get(leadId) as Record<string, unknown> | undefined;
 
-    if (!lead) {
+    if (!lead || (onlyOwnLeads(req.user) && lead.created_by !== req.user.id)) {
       res.status(404).json({ error: 'Lead not found' });
       return;
     }
@@ -1097,7 +1132,11 @@ export function createApiRouter(): Router {
       ORDER BY d.uploaded_at DESC
     `).all(leadId);
 
-    const payments = await db.prepare('SELECT * FROM payments WHERE lead_id = ? ORDER BY id DESC').all(leadId);
+    const showFinance = canSeeFinance(req.user);
+    const payments = showFinance
+      ? await db.prepare('SELECT * FROM payments WHERE lead_id = ? ORDER BY id DESC').all(leadId)
+      : [];
+    if (!showFinance && lead) (lead as Record<string, unknown>).tuition_fee = null;
 
     res.json({ lead, history, tasks, communications, application, documents, payments });
   });
@@ -1188,6 +1227,10 @@ export function createApiRouter(): Router {
     const conds: string[] = [buildScopeWhere(scope, 'f')];
     const params: unknown[] = [];
 
+    if (onlyOwnLeads(req.user)) {
+      conds.push('l.created_by = ?');
+      params.push(req.user.id);
+    }
     if (req.user?.role === 'counsellor' && req.user.counsellor_id) {
       conds.push('f.counsellor_id = ?');
       params.push(req.user.counsellor_id);
@@ -1350,6 +1393,10 @@ export function createApiRouter(): Router {
     if (req.user?.role === 'counsellor' && req.user.counsellor_id) {
       conds.push('l.counsellor_id = ?');
       params.push(req.user.counsellor_id);
+    }
+    if (onlyOwnLeads(req.user)) {
+      conds.push('l.created_by = ?');
+      params.push(req.user.id);
     }
 
     const logs = await db.prepare(`
@@ -1539,10 +1586,11 @@ export function createApiRouter(): Router {
           WHERE l.id = ?
         `).get(lead_id) as Record<string, unknown> | undefined;
 
-        if (!lead) {
+        if (!lead || (onlyOwnLeads(req.user) && lead.created_by !== req.user.id)) {
           res.status(404).json({ error: 'Selected student lead not found' });
           return;
         }
+        if (!canSeeFinance(req.user)) delete lead.tuition_fee;
         const recentComms = await db.prepare(
           'SELECT channel, direction, message_body, call_outcome, created_at FROM communication_logs WHERE lead_id = ? ORDER BY created_at DESC LIMIT 5'
         ).all(lead_id);
