@@ -29,6 +29,7 @@ import { LeadsView } from './components/LeadsView';
 import { LoginView } from './components/LoginView';
 import { PipelineView } from './components/PipelineView';
 import { apiFetch, formatDateTime, getToken, GOETHE_ASSETS, setToken } from './lib/api';
+import { can } from './lib/permissions';
 import type {
   AcademicSession,
   Branch,
@@ -176,6 +177,7 @@ export default function App() {
     es.addEventListener('communication_logged', handleSync);
     es.addEventListener('payment_recorded', handleSync);
     es.addEventListener('sample_cleared', handleSync);
+    es.addEventListener('lookups_updated', handleSync);
 
     return () => {
       es.close();
@@ -205,7 +207,7 @@ export default function App() {
   }
 
   const visibleNav = NAV_ITEMS.filter(
-    (item) => !item.adminOnly || user.role === 'super_admin' || user.role === 'admissions_manager'
+    (item) => !item.adminOnly || can(user, 'manageMarketing')
   );
   const activeNavTitle = visibleNav.find((n) => n.id === activeTab)?.label || 'Dashboard';
   const unreadNotifs = notifications.filter((n) => n.is_read === 0).length;
@@ -405,7 +407,7 @@ export default function App() {
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {user.role !== 'viewer' && (
+            {can(user, 'createLeads') && (
               <button
                 type="button"
                 onClick={() => {

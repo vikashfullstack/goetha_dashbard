@@ -4,13 +4,35 @@ import type { NextFunction, Request, Response, Router } from 'express';
 import express from 'express';
 import { db, hashPassword, verifyPassword } from './db.js';
 
+/** All course names of a lead (primary course first), for queries that alias leads as `l`. */
+const LEAD_COURSE_NAMES_SQL = `(SELECT string_agg(lcn.name, ', ' ORDER BY (lcn.id = l.course_id) DESC, lcn.name)
+  FROM lead_courses lcx JOIN courses lcn ON lcn.id = lcx.course_id WHERE lcx.lead_id = l.id)`;
+/** All course ids of a lead (primary course first). */
+const LEAD_COURSE_IDS_SQL = `(SELECT array_agg(lcy.course_id ORDER BY (lcy.course_id = l.course_id) DESC, lcy.course_id)
+  FROM lead_courses lcy WHERE lcy.lead_id = l.id)`;
+
+/** Normalise course_ids / course_id from a request body into a de-duplicated list of ids. */
+function parseCourseIds(body: Record<string, unknown>): number[] | null {
+  const raw = Array.isArray(body.course_ids) ? body.course_ids : body.course_id ? [body.course_id] : null;
+  if (!raw) return null;
+  const ids = raw.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0);
+  return Array.from(new Set(ids));
+}
+
+async function setLeadCourses(leadId: number, courseIds: number[]): Promise<void> {
+  await db.prepare('DELETE FROM lead_courses WHERE lead_id = ?').run(leadId);
+  for (const cid of courseIds) {
+    await db.prepare('INSERT INTO lead_courses (lead_id, course_id) VALUES (?, ?)').run(leadId, cid);
+  }
+}
+
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(process.cwd() + ':goethe-kolleg-crm-secret').digest('hex');
 
 interface AuthUser {
   id: number;
   email: string;
   full_name: string;
-  role: 'super_admin' | 'admissions_manager' | 'counsellor' | 'viewer';
+  role: 'super_admin' | 'admin' | 'counsellor' | 'accountant' | 'marketing';
   avatar_url: string | null;
   branch_id: number | null;
   counsellor_id?: number | null;
@@ -109,6 +131,20 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     next(err);
   }
 }
+
+/** Who may do what. Counsellors only ever see their own leads (enforced in the queries). */
+const ROLES = {
+  /** Work a lead: edit, change stage, follow-ups, applications, documents, messages. */
+  leadWork: ['super_admin', 'admin', 'counsellor'],
+  /** Add or import new leads. */
+  leadCreate: ['super_admin', 'admin', 'counsellor', 'marketing'],
+  /** Record fee payments. */
+  payments: ['super_admin', 'admin', 'counsellor', 'accountant'],
+  /** Message templates, lead sources and campaigns. */
+  marketing: ['super_admin', 'admin', 'marketing'],
+  /** Delete leads, assign counsellors, campuses, courses, sessions, settings. */
+  managers: ['super_admin', 'admin'],
+} satisfies Record<string, AuthUser['role'][]>;
 
 function requireRoles(...roles: AuthUser['role'][]) {
   return (req: AuthedRequest, res: Response, next: NextFunction): void => {
@@ -296,13 +332,14 @@ export function createApiRouter(): Router {
     const whereSql = conditions.join(' AND ');
 
     const allLeads = await db.prepare(`
-      SELECT l.*, s.full_name, c.name as course_name, c.code as course_code, c.image_url as course_image,
-             b.name as branch_name, ls.name as source_name
+      SELECT l.*, s.full_name, COALESCE(${LEAD_COURSE_NAMES_SQL}, c.name) as course_name, ${LEAD_COURSE_IDS_SQL} as course_ids,
+             c.code as course_code, c.image_url as course_image,
+             COALESCE(b.name, 'No Campus') as branch_name, COALESCE(ls.name, 'Not Specified') as source_name
       FROM leads l
       JOIN students s ON s.id = l.student_id
       JOIN courses c ON c.id = l.course_id
-      JOIN branches b ON b.id = l.branch_id
-      JOIN lead_sources ls ON ls.id = l.source_id
+      LEFT JOIN branches b ON b.id = l.branch_id
+      LEFT JOIN lead_sources ls ON ls.id = l.source_id
       WHERE ${whereSql}
     `).all(...params) as Array<{
       id: number;
@@ -311,6 +348,7 @@ export function createApiRouter(): Router {
       created_at: string;
       source_name: string;
       course_name: string;
+      course_ids: number[] | null;
       course_code: string;
       course_image: string | null;
       branch_name: string;
@@ -420,14 +458,15 @@ export function createApiRouter(): Router {
       conversion_rate: v.total > 0 ? Number(((v.admitted / v.total) * 100).toFixed(1)) : 0,
     })).sort((a, b) => b.total - a.total);
 
-    const allCourses = await db.prepare('SELECT code, name, image_url FROM courses ORDER BY id').all() as Array<{
+    const allCourses = await db.prepare('SELECT id, code, name, image_url FROM courses ORDER BY id').all() as Array<{
+      id: number;
       code: string;
       name: string;
       image_url: string | null;
     }>;
 
     const course_breakdown = allCourses.map((crs) => {
-      const matching = allLeads.filter((l) => l.course_code === crs.code);
+      const matching = allLeads.filter((l) => (l.course_ids ?? []).includes(crs.id));
       const total = matching.length;
       const adm = matching.filter((l) => l.stage === 'Admitted').length;
       return {
@@ -557,7 +596,7 @@ export function createApiRouter(): Router {
       params.push(Number(branchId));
     }
     if (courseId !== 'all') {
-      conds.push('l.course_id = ?');
+      conds.push('EXISTS (SELECT 1 FROM lead_courses lcf WHERE lcf.lead_id = l.id AND lcf.course_id = ?)');
       params.push(Number(courseId));
     }
     if (counsellorId !== 'all') {
@@ -570,7 +609,7 @@ export function createApiRouter(): Router {
     }
     if (String(search).trim()) {
       const q = `%${String(search).trim()}%`;
-      conds.push('(s.full_name ILIKE ? OR s.email ILIKE ? OR s.phone ILIKE ? OR s.student_uid ILIKE ? OR c.name ILIKE ?)');
+      conds.push(`(s.full_name ILIKE ? OR s.email ILIKE ? OR s.phone ILIKE ? OR s.student_uid ILIKE ? OR ${LEAD_COURSE_NAMES_SQL} ILIKE ?)`);
       params.push(q, q, q, q, q);
     }
 
@@ -580,7 +619,8 @@ export function createApiRouter(): Router {
         s.student_uid, s.full_name, s.email, s.phone, s.alt_phone, s.dob, s.gender,
         s.city, s.state, s.guardian_name, s.guardian_phone, s.guardian_relation,
         s.previous_institution, s.qualification, s.percentage_gpa, s.entrance_score,
-        c.name as course_name, c.code as course_code, c.tuition_fee, c.image_url as course_image,
+        COALESCE(${LEAD_COURSE_NAMES_SQL}, c.name) as course_name, ${LEAD_COURSE_IDS_SQL} as course_ids,
+        c.code as course_code, c.tuition_fee, c.image_url as course_image,
         b.name as branch_name,
         u.full_name as counsellor_name, u.avatar_url as counsellor_avatar,
         ls.name as source_name,
@@ -589,12 +629,12 @@ export function createApiRouter(): Router {
       FROM leads l
       JOIN students s ON s.id = l.student_id
       JOIN courses c ON c.id = l.course_id
-      JOIN branches b ON b.id = l.branch_id
+      LEFT JOIN branches b ON b.id = l.branch_id
       LEFT JOIN counsellors co ON co.id = l.counsellor_id
       LEFT JOIN users u ON u.id = co.user_id
-      JOIN lead_sources ls ON ls.id = l.source_id
+      LEFT JOIN lead_sources ls ON ls.id = l.source_id
       LEFT JOIN campaigns cmp ON cmp.id = l.campaign_id
-      JOIN academic_sessions ses ON ses.id = l.session_id
+      LEFT JOIN academic_sessions ses ON ses.id = l.session_id
       WHERE ${conds.join(' AND ')}
       ORDER BY l.updated_at DESC, l.id DESC
     `).all(...params);
@@ -628,18 +668,23 @@ export function createApiRouter(): Router {
     res.json({ duplicates });
   });
 
-  router.post('/leads', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.post('/leads', requireAuth, requireRoles(...ROLES.leadCreate), async (req: AuthedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const fullName = String(body.full_name || '').trim();
     const email = String(body.email || '').trim();
     const phone = String(body.phone || '').trim();
-    const courseId = Number(body.course_id);
-    const branchId = Number(body.branch_id);
-    const sourceId = Number(body.source_id);
-    const sessionId = Number(body.session_id);
+    const courseIds = parseCourseIds(body) ?? [];
+    const courseId = courseIds[0];
+    const branchId = body.branch_id ? Number(body.branch_id) : null;
+    const sourceId = body.source_id ? Number(body.source_id) : null;
+    const sessionId = body.session_id ? Number(body.session_id) : null;
 
-    if (!fullName || !email || !phone || !courseId || !branchId || !sourceId || !sessionId) {
-      res.status(400).json({ error: 'Student name, email, phone, course, branch, source, and session are required' });
+    if (!fullName || !email || !phone || !courseId) {
+      res.status(400).json({ error: 'Student name, email, phone, and at least one course are required' });
+      return;
+    }
+    if (!String(body.notes ?? '').trim()) {
+      res.status(400).json({ error: 'Counsellor notes are required' });
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -696,6 +741,8 @@ export function createApiRouter(): Router {
         nextFollow, isSample, now, now
       )).lastInsertRowid;
 
+      await setLeadCourses(Number(leadId), courseIds);
+
       await db.prepare(`
         INSERT INTO admission_history (lead_id, from_stage, to_stage, changed_by_user_id, note, created_at)
         VALUES (?, NULL, ?, ?, 'Lead record created', ?)
@@ -724,7 +771,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ id: createdId });
   });
 
-  router.put('/leads/:id', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.put('/leads/:id', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const leadId = Number(req.params.id);
     const existing = await db.prepare('SELECT * FROM leads WHERE id = ?').get(leadId) as { id: number; student_id: number; stage: string } | undefined;
     if (!existing) {
@@ -732,6 +779,15 @@ export function createApiRouter(): Router {
       return;
     }
     const body = req.body as Record<string, unknown>;
+    const courseIds = parseCourseIds(body);
+    if (courseIds && courseIds.length === 0) {
+      res.status(400).json({ error: 'Select at least one course' });
+      return;
+    }
+    if (!String(body.notes ?? '').trim()) {
+      res.status(400).json({ error: 'Counsellor notes are required' });
+      return;
+    }
     const now = new Date().toISOString();
 
     await db.transaction(async () => {
@@ -779,16 +835,16 @@ export function createApiRouter(): Router {
           course_id = COALESCE(?, course_id),
           branch_id = COALESCE(?, branch_id),
           counsellor_id = ?,
-          source_id = COALESCE(?, source_id),
+          source_id = ?,
           campaign_id = ?,
-          session_id = COALESCE(?, session_id),
+          session_id = ?,
           priority = COALESCE(?, priority),
           classification = COALESCE(?, classification),
           notes = ?,
           updated_at = ?
         WHERE id = ?
       `).run(
-        body.course_id ? Number(body.course_id) : null,
+        courseIds && courseIds.length > 0 ? courseIds[0] : null,
         body.branch_id ? Number(body.branch_id) : null,
         body.counsellor_id ? Number(body.counsellor_id) : null,
         body.source_id ? Number(body.source_id) : null,
@@ -801,6 +857,10 @@ export function createApiRouter(): Router {
         leadId
       );
 
+      if (courseIds && courseIds.length > 0) {
+        await setLeadCourses(leadId, courseIds);
+      }
+
       await writeAudit(req.user, 'UPDATE_LEAD', 'lead', leadId, `Updated student & lead record #${leadId}`);
     })();
 
@@ -808,7 +868,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.patch('/leads/:id/stage', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.patch('/leads/:id/stage', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const leadId = Number(req.params.id);
     const { stage, note, lost_reason } = req.body as { stage?: string; note?: string; lost_reason?: string };
     if (!stage || !VALID_STAGES.has(stage)) {
@@ -871,7 +931,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true, stage });
   });
 
-  router.delete('/leads/:id', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (req: AuthedRequest, res: Response) => {
+  router.delete('/leads/:id', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const leadId = Number(req.params.id);
     const lead = await db.prepare('SELECT l.id, l.student_id, s.student_uid FROM leads l JOIN students s ON s.id = l.student_id WHERE l.id = ?').get(leadId) as
       | { id: number; student_id: number; student_uid: string }
@@ -889,7 +949,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.post('/leads/import', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.post('/leads/import', requireAuth, requireRoles(...ROLES.leadCreate), async (req: AuthedRequest, res: Response) => {
     const { rows, branch_id, course_id, source_id, session_id, skipDuplicates = true } = req.body as {
       rows?: Array<Record<string, string>>;
       branch_id?: number;
@@ -904,10 +964,10 @@ export function createApiRouter(): Router {
       return;
     }
 
-    const defaultBranch = branch_id || (await db.prepare('SELECT id FROM branches LIMIT 1').get() as { id: number }).id;
+    const defaultBranch = branch_id || null;
     const defaultCourse = course_id || (await db.prepare('SELECT id FROM courses LIMIT 1').get() as { id: number }).id;
-    const defaultSource = source_id || (await db.prepare('SELECT id FROM lead_sources LIMIT 1').get() as { id: number }).id;
-    const defaultSession = session_id || (await db.prepare('SELECT id FROM academic_sessions WHERE is_current = 1 LIMIT 1').get() as { id: number }).id;
+    const defaultSource = source_id || null;
+    const defaultSession = session_id || null;
 
     let imported = 0;
     let skipped = 0;
@@ -944,6 +1004,8 @@ export function createApiRouter(): Router {
           VALUES (?, ?, ?, ?, ?, ?, 'New Lead', 'Medium', 'Warm', 60, ?, 0, ?, ?)
         `).run(stId, defaultCourse, defaultBranch, req.user?.counsellor_id ?? null, defaultSource, defaultSession, r.notes || 'Imported institutional batch record', now, now)).lastInsertRowid;
 
+        await setLeadCourses(Number(leadId), [defaultCourse]);
+
         await db.prepare(`
           INSERT INTO admission_history (lead_id, from_stage, to_stage, changed_by_user_id, note, created_at)
           VALUES (?, NULL, 'New Lead', ?, 'Imported via batch upload', ?)
@@ -968,18 +1030,19 @@ export function createApiRouter(): Router {
       SELECT l.*, s.student_uid, s.full_name, s.email, s.phone, s.alt_phone, s.dob, s.gender,
              s.city, s.state, s.guardian_name, s.guardian_phone, s.guardian_relation,
              s.previous_institution, s.qualification, s.percentage_gpa, s.entrance_score,
-             c.name as course_name, c.code as course_code, c.tuition_fee, c.image_url as course_image,
+             COALESCE(${LEAD_COURSE_NAMES_SQL}, c.name) as course_name, ${LEAD_COURSE_IDS_SQL} as course_ids,
+             c.code as course_code, c.tuition_fee, c.image_url as course_image,
              b.name as branch_name, u.full_name as counsellor_name,
              ls.name as source_name, cmp.name as campaign_name, ses.name as session_name
       FROM leads l
       JOIN students s ON s.id = l.student_id
       JOIN courses c ON c.id = l.course_id
-      JOIN branches b ON b.id = l.branch_id
+      LEFT JOIN branches b ON b.id = l.branch_id
       LEFT JOIN counsellors co ON co.id = l.counsellor_id
       LEFT JOIN users u ON u.id = co.user_id
-      JOIN lead_sources ls ON ls.id = l.source_id
+      LEFT JOIN lead_sources ls ON ls.id = l.source_id
       LEFT JOIN campaigns cmp ON cmp.id = l.campaign_id
-      JOIN academic_sessions ses ON ses.id = l.session_id
+      LEFT JOIN academic_sessions ses ON ses.id = l.session_id
       WHERE l.id = ?
     `).get(leadId);
 
@@ -1033,7 +1096,7 @@ export function createApiRouter(): Router {
     res.json({ lead, history, tasks, communications, application, documents, payments });
   });
 
-  router.post('/leads/:id/application', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.post('/leads/:id/application', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const leadId = Number(req.params.id);
     const { status = 'Submitted', notes = '' } = req.body as { status?: string; notes?: string };
     const lead = await db.prepare('SELECT id, student_id, course_id FROM leads WHERE id = ?').get(leadId) as
@@ -1064,7 +1127,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.post('/leads/:id/documents', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.post('/leads/:id/documents', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const leadId = Number(req.params.id);
     const { doc_type, file_name } = req.body as { doc_type?: string; file_name?: string };
     if (!doc_type || !file_name) {
@@ -1078,7 +1141,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ id });
   });
 
-  router.patch('/documents/:id', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.patch('/documents/:id', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const docId = Number(req.params.id);
     const { status } = req.body as { status?: string };
     if (!['Pending', 'Verified', 'Rejected'].includes(String(status))) {
@@ -1089,7 +1152,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.post('/leads/:id/payments', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.post('/leads/:id/payments', requireAuth, requireRoles(...ROLES.payments), async (req: AuthedRequest, res: Response) => {
     const leadId = Number(req.params.id);
     const { payment_type, amount, payment_method, status = 'Paid' } = req.body as {
       payment_type?: string;
@@ -1139,7 +1202,7 @@ export function createApiRouter(): Router {
 
     const tasks = await db.prepare(`
       SELECT f.*, s.student_uid, s.full_name as student_name, s.phone as student_phone,
-             cr.name as course_name, u.full_name as counsellor_name,
+             COALESCE(${LEAD_COURSE_NAMES_SQL}, cr.name) as course_name, u.full_name as counsellor_name,
              eu.full_name as escalated_to_name
       FROM follow_up_tasks f
       JOIN leads l ON l.id = f.lead_id
@@ -1155,7 +1218,7 @@ export function createApiRouter(): Router {
     res.json({ tasks });
   });
 
-  router.post('/followups', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.post('/followups', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const { lead_id, counsellor_id, title, task_type = 'Call', due_at, priority = 'Medium' } = req.body as Record<string, unknown>;
     if (!lead_id || !title || !due_at) {
       res.status(400).json({ error: 'Lead, task title, and due date/time are required' });
@@ -1180,7 +1243,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ id });
   });
 
-  router.patch('/followups/:id', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.patch('/followups/:id', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const taskId = Number(req.params.id);
     const task = await db.prepare('SELECT * FROM follow_up_tasks WHERE id = ?').get(taskId) as
       | { id: number; lead_id: number; title: string; status: string }
@@ -1211,7 +1274,7 @@ export function createApiRouter(): Router {
     } else if (action === 'escalate') {
       const manager = escalated_to_user_id
         ? { id: escalated_to_user_id }
-        : (await db.prepare("SELECT id FROM users WHERE role IN ('admissions_manager', 'super_admin') AND is_active = 1 LIMIT 1").get() as { id: number } | undefined);
+        : (await db.prepare("SELECT id FROM users WHERE role IN ('admin', 'super_admin') AND is_active = 1 LIMIT 1").get() as { id: number } | undefined);
 
       await db.prepare(`
         UPDATE follow_up_tasks SET status = 'Escalated', escalated_to_user_id = ?, escalation_reason = ? WHERE id = ?
@@ -1234,7 +1297,7 @@ export function createApiRouter(): Router {
   });
 
   // ---------------- Counsellors ----------------
-  router.post('/counsellors/assign', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (req: AuthedRequest, res: Response) => {
+  router.post('/counsellors/assign', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const { lead_ids, counsellor_id } = req.body as { lead_ids?: number[]; counsellor_id?: number };
     if (!Array.isArray(lead_ids) || lead_ids.length === 0 || !counsellor_id) {
       res.status(400).json({ error: 'Lead IDs and target counsellor are required' });
@@ -1298,7 +1361,7 @@ export function createApiRouter(): Router {
     res.json({ logs, templates });
   });
 
-  router.post('/communications', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.post('/communications', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const { lead_id, channel, direction = 'Outbound', subject, message_body, duration_seconds, call_outcome } = req.body as {
       lead_id?: number;
       channel?: 'WhatsApp' | 'Email' | 'Call' | 'SMS';
@@ -1361,7 +1424,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ id, status });
   });
 
-  router.post('/templates', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (req: AuthedRequest, res: Response) => {
+  router.post('/templates', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
     const { name, channel, subject, body, category = 'General' } = req.body as Record<string, string>;
     if (!name || !channel || !body) {
       res.status(400).json({ error: 'Template name, channel, and body are required' });
@@ -1377,7 +1440,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ id });
   });
 
-  router.delete('/templates/:id', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (req: AuthedRequest, res: Response) => {
+  router.delete('/templates/:id', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
     await db.prepare('DELETE FROM message_templates WHERE id = ?').run(Number(req.params.id));
     res.json({ ok: true });
   });
@@ -1388,7 +1451,7 @@ export function createApiRouter(): Router {
     res.json({ prompts });
   });
 
-  router.post('/ai/prompts', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.post('/ai/prompts', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const { name, category, system_prompt, user_prompt_template } = req.body as Record<string, string>;
     if (!name || !category || !system_prompt || !user_prompt_template) {
       res.status(400).json({ error: 'All prompt template fields are required' });
@@ -1401,7 +1464,7 @@ export function createApiRouter(): Router {
     res.status(201).json({ id });
   });
 
-  router.put('/ai/prompts/:id', requireAuth, requireRoles('super_admin', 'admissions_manager', 'counsellor'), async (req: AuthedRequest, res: Response) => {
+  router.put('/ai/prompts/:id', requireAuth, requireRoles(...ROLES.leadWork), async (req: AuthedRequest, res: Response) => {
     const id = Number(req.params.id);
     const { name, category, system_prompt, user_prompt_template } = req.body as Record<string, string>;
     await db.prepare(`
@@ -1417,7 +1480,7 @@ export function createApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.delete('/ai/prompts/:id', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (req: AuthedRequest, res: Response) => {
+  router.delete('/ai/prompts/:id', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     await db.prepare('DELETE FROM ai_prompt_templates WHERE id = ?').run(Number(req.params.id));
     res.json({ ok: true });
   });
@@ -1458,13 +1521,13 @@ export function createApiRouter(): Router {
       let leadContext = '';
       if (lead_id) {
         const lead = await db.prepare(`
-          SELECT l.*, s.*, c.name as course_name, c.tuition_fee, c.duration, b.name as branch_name,
+          SELECT l.*, s.*, COALESCE(${LEAD_COURSE_NAMES_SQL}, c.name) as course_name, c.tuition_fee, c.duration, b.name as branch_name,
                  ls.name as source_name, u.full_name as counsellor_name
           FROM leads l
           JOIN students s ON s.id = l.student_id
           JOIN courses c ON c.id = l.course_id
-          JOIN branches b ON b.id = l.branch_id
-          JOIN lead_sources ls ON ls.id = l.source_id
+          LEFT JOIN branches b ON b.id = l.branch_id
+          LEFT JOIN lead_sources ls ON ls.id = l.source_id
           LEFT JOIN counsellors co ON co.id = l.counsellor_id
           LEFT JOIN users u ON u.id = co.user_id
           WHERE l.id = ?
@@ -1604,7 +1667,15 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
   });
 
   // ---------------- Administration ----------------
-  router.get('/admin/overview', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (_req: AuthedRequest, res: Response) => {
+  router.get('/admin/overview', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+    const sources = await db.prepare('SELECT * FROM lead_sources ORDER BY id').all();
+    const campaigns = await db.prepare(`
+      SELECT cmp.*, ls.name as source_name FROM campaigns cmp LEFT JOIN lead_sources ls ON ls.id = cmp.source_id ORDER BY cmp.id
+    `).all();
+    if (req.user?.role === 'marketing') {
+      res.json({ users: [], branches: [], courses: [], sessions: [], sources, campaigns, settings: null, audit_logs: [] });
+      return;
+    }
     const users = await db.prepare(`
       SELECT u.id, u.email, u.full_name, u.role, u.avatar_url, u.branch_id, b.name as branch_name, u.is_active, u.created_at
       FROM users u
@@ -1616,13 +1687,52 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
       SELECT c.*, b.name as branch_name FROM courses c LEFT JOIN branches b ON b.id = c.branch_id ORDER BY c.id
     `).all();
     const sessions = await db.prepare('SELECT * FROM academic_sessions ORDER BY is_current DESC, start_date DESC').all();
-    const campaigns = await db.prepare(`
-      SELECT cmp.*, ls.name as source_name FROM campaigns cmp LEFT JOIN lead_sources ls ON ls.id = cmp.source_id ORDER BY cmp.id
-    `).all();
     const settings = await db.prepare('SELECT * FROM notification_settings WHERE id = 1').get();
     const audit_logs = await db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 80').all();
 
-    res.json({ users, branches, courses, sessions, campaigns, settings, audit_logs });
+    res.json({ users, branches, courses, sessions, sources, campaigns, settings, audit_logs });
+  });
+
+  router.post('/admin/sources', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+    const { name, channel_type } = req.body as { name?: string; channel_type?: string };
+    if (!name?.trim() || !channel_type?.trim()) {
+      res.status(400).json({ error: 'Source name and channel type are required' });
+      return;
+    }
+    const id = (await db.prepare('INSERT INTO lead_sources (name, channel_type) VALUES (?, ?)').run(name.trim(), channel_type.trim())).lastInsertRowid;
+    await writeAudit(req.user, 'CREATE_SOURCE', 'lead_source', id, `Added lead source ${name.trim()}`);
+    broadcastEvent('lookups_updated', {});
+    res.status(201).json({ id });
+  });
+
+  router.post('/admin/campaigns', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+    const { name, code, source_id, budget, start_date, end_date } = req.body as Record<string, unknown>;
+    if (!String(name ?? '').trim() || !String(code ?? '').trim() || !source_id || !start_date || !end_date) {
+      res.status(400).json({ error: 'Name, code, source, start date and end date are required' });
+      return;
+    }
+    try {
+      const id = (await db.prepare(`
+        INSERT INTO campaigns (name, code, source_id, budget, start_date, end_date, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')
+      `).run(String(name).trim(), String(code).trim().toUpperCase(), Number(source_id), Number(budget) || 0, String(start_date), String(end_date))).lastInsertRowid;
+      await writeAudit(req.user, 'CREATE_CAMPAIGN', 'campaign', id, `Added campaign ${String(name).trim()}`);
+      broadcastEvent('lookups_updated', {});
+      res.status(201).json({ id });
+    } catch {
+      res.status(400).json({ error: 'A campaign with this code already exists' });
+    }
+  });
+
+  router.patch('/admin/campaigns/:id', requireAuth, requireRoles(...ROLES.marketing), async (req: AuthedRequest, res: Response) => {
+    const status = String((req.body as { status?: string }).status ?? '');
+    if (!['Active', 'Paused', 'Completed'].includes(status)) {
+      res.status(400).json({ error: 'Status must be Active, Paused or Completed' });
+      return;
+    }
+    await db.prepare('UPDATE campaigns SET status = ? WHERE id = ?').run(status, Number(req.params.id));
+    await writeAudit(req.user, 'UPDATE_CAMPAIGN', 'campaign', Number(req.params.id), `Campaign status set to ${status}`);
+    broadcastEvent('lookups_updated', {});
+    res.json({ ok: true });
   });
 
   router.post('/admin/users', requireAuth, requireRoles('super_admin'), async (req: AuthedRequest, res: Response) => {
@@ -1642,7 +1752,7 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
           VALUES (?, ?, ?, ?, ?, 1)
         `).run(email.trim(), hashPassword(password), full_name.trim(), role, branch_id ? Number(branch_id) : null)).lastInsertRowid;
 
-        if (role === 'counsellor' || role === 'admissions_manager') {
+        if (role === 'counsellor' || role === 'admin') {
           await db.prepare(`
             INSERT INTO counsellors (user_id, employee_code, specialization, branch_id)
             VALUES (?, ?, ?, ?)
@@ -1671,7 +1781,7 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
     res.json({ ok: true });
   });
 
-  router.post('/admin/branches', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (req: AuthedRequest, res: Response) => {
+  router.post('/admin/branches', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const { code, name, city, address, phone } = req.body as Record<string, string>;
     if (!code || !name || !city) {
       res.status(400).json({ error: 'Branch code, name, and city are required' });
@@ -1685,7 +1795,7 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
     res.status(201).json({ id });
   });
 
-  router.post('/admin/courses', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (req: AuthedRequest, res: Response) => {
+  router.post('/admin/courses', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const { code, name, department, degree_level, duration, tuition_fee, seats_total, image_url, branch_id } = req.body as Record<string, unknown>;
     if (!code || !name || !branch_id) {
       res.status(400).json({ error: 'Course code, name, and branch are required' });
@@ -1709,7 +1819,7 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
     res.status(201).json({ id });
   });
 
-  router.post('/admin/sessions', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (req: AuthedRequest, res: Response) => {
+  router.post('/admin/sessions', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const { name, start_date, end_date, is_current } = req.body as { name?: string; start_date?: string; end_date?: string; is_current?: boolean };
     if (!name || !start_date || !end_date) {
       res.status(400).json({ error: 'Session name, start date, and end date are required' });
@@ -1731,7 +1841,7 @@ ${custom_prompt ? `Additional Manager Question: ${custom_prompt}` : ''}`;
     res.status(201).json({ id });
   });
 
-  router.put('/admin/settings', requireAuth, requireRoles('super_admin', 'admissions_manager'), async (req: AuthedRequest, res: Response) => {
+  router.put('/admin/settings', requireAuth, requireRoles(...ROLES.managers), async (req: AuthedRequest, res: Response) => {
     const s = req.body as Record<string, unknown>;
     await db.prepare(`
       UPDATE notification_settings SET

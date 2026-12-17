@@ -1,4 +1,4 @@
-export type UserRole = 'super_admin' | 'admissions_manager' | 'counsellor' | 'viewer';
+export type UserRole = 'super_admin' | 'admin' | 'counsellor' | 'accountant' | 'marketing';
 
 export const PIPELINE_STAGES = [
   'New Lead',
@@ -134,21 +134,23 @@ export interface LeadRecord {
   lost_reason: string | null;
   notes: string | null;
 
+  /** Primary course (first selected); course_ids holds every course of the lead. */
   course_id: number;
+  course_ids?: number[] | null;
   course_name?: string;
   course_code?: string;
   course_image?: string | null;
   tuition_fee?: number;
-  branch_id: number;
+  branch_id: number | null;
   branch_name?: string;
   counsellor_id: number | null;
   counsellor_name?: string | null;
   counsellor_avatar?: string | null;
-  source_id: number;
+  source_id: number | null;
   source_name?: string;
   campaign_id: number | null;
   campaign_name?: string | null;
-  session_id: number;
+  session_id: number | null;
   session_name?: string;
 
   last_contacted_at: string | null;

@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, formatDateTime } from '../lib/api';
+import { can } from '../lib/permissions';
 import type { Counsellor, FollowUpTask, LeadRecord, User } from '../types';
 
 interface FollowUpsViewProps {
@@ -44,7 +45,7 @@ export const FollowUpsView: React.FC<FollowUpsViewProps> = ({
   const [actionNote, setActionNote] = useState('');
   const [rescheduleDate, setRescheduleDate] = useState('');
 
-  const canEdit = currentUser.role !== 'viewer';
+  const canEdit = can(currentUser, 'workLeads');
   const nowIso = new Date().toISOString();
 
   const isOverdue = (t: FollowUpTask) => t.status === 'Overdue' || (t.status === 'Pending' && t.due_at < nowIso);
@@ -116,7 +117,7 @@ export const FollowUpsView: React.FC<FollowUpsViewProps> = ({
           <div className="flex items-center gap-2.5 text-red-800 dark:text-red-300">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
-              <strong>{overdueCount} overdue follow-up task{overdueCount === 1 ? '' : 's'}</strong> require immediate outreach or escalation to an admissions manager.
+              <strong>{overdueCount} overdue follow-up task{overdueCount === 1 ? '' : 's'}</strong> require immediate outreach or escalation to an admin.
             </span>
           </div>
           <button

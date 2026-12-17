@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GripVertical, Phone } from 'lucide-react';
 import { apiFetch, GOETHE_ASSETS } from '../lib/api';
+import { can } from '../lib/permissions';
 import { PIPELINE_STAGES, type LeadRecord, type PipelineStage, type User } from '../types';
 
 interface PipelineViewProps {
@@ -18,7 +19,7 @@ export const PipelineView: React.FC<PipelineViewProps> = ({
 }) => {
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
-  const canEdit = currentUser.role !== 'viewer';
+  const canEdit = can(currentUser, 'workLeads');
 
   const moveStage = async (leadId: number, stage: PipelineStage) => {
     if (!canEdit) return;

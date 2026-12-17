@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, formatCurrency, formatDateTime, GOETHE_ASSETS } from '../lib/api';
+import { can } from '../lib/permissions';
 import {
   PIPELINE_STAGES,
   type AdmissionHistoryItem,
@@ -63,7 +64,8 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
   const [payType, setPayType] = useState<'Application Fee' | 'Registration Deposit' | 'Tuition Installment'>('Registration Deposit');
   const [payAmount, setPayAmount] = useState('5000');
 
-  const canEdit = currentUser.role !== 'viewer';
+  const canEdit = can(currentUser, 'workLeads');
+  const canRecordPayments = can(currentUser, 'recordPayments');
 
   const loadDetail = async (id: number) => {
     setLoading(true);
@@ -292,7 +294,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                     <div>
                       <div className="text-[10px] uppercase text-slate-500">Campus & Fee</div>
                       <div className="font-medium mt-0.5">
-                        {data.lead.branch_name} · {formatCurrency(data.lead.tuition_fee || 0)}
+                        {data.lead.branch_name ? `${data.lead.branch_name} · ` : ''}{formatCurrency(data.lead.tuition_fee || 0)}
                       </div>
                     </div>
                     <div>
@@ -305,7 +307,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                     </div>
                     <div>
                       <div className="text-[10px] uppercase text-slate-500">Counsellor & Source</div>
-                      <div className="mt-0.5">{data.lead.counsellor_name || 'Unassigned'} · {data.lead.source_name}</div>
+                      <div className="mt-0.5">{data.lead.counsellor_name || 'Unassigned'} · {data.lead.source_name || 'Source not specified'}</div>
                     </div>
                   </div>
 
@@ -549,7 +551,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                       <CreditCard className="w-3.5 h-3.5 text-amber-600" />
                       Fee Payments Ledger (INR)
                     </div>
-                    {canEdit && (
+                    {canRecordPayments && (
                       <form onSubmit={handleRecordPayment} className="flex flex-wrap gap-2">
                         <select
                           value={payType}

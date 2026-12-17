@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { apiFetch, exportRowsToExcel, formatDateTime, GOETHE_ASSETS } from '../lib/api';
+import { can } from '../lib/permissions';
 import {
   PIPELINE_STAGES,
   type AcademicSession,
@@ -69,7 +70,7 @@ const emptyForm = {
   qualification: '12th / Higher Secondary',
   percentage_gpa: '',
   entrance_score: '',
-  course_id: 0,
+  course_ids: [] as number[],
   branch_id: 0,
   counsellor_id: 0,
   source_id: 0,
@@ -89,7 +90,6 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
   courses,
   counsellors,
   sources,
-  campaigns,
   sessions,
   scope,
   onScopeChange,
@@ -116,21 +116,17 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
   const [importOpen, setImportOpen] = useState(false);
   const [importRows, setImportRows] = useState<Array<Record<string, string>>>([]);
   const [importCourseId, setImportCourseId] = useState<number>(0);
-  const [importBranchId, setImportBranchId] = useState<number>(0);
   const [importSourceId, setImportSourceId] = useState<number>(0);
   const [importStatus, setImportStatus] = useState('');
 
-  const canEdit = currentUser.role !== 'viewer';
-  const canDelete = currentUser.role === 'super_admin' || currentUser.role === 'admissions_manager';
+  const canEdit = can(currentUser, 'workLeads');
+  const canCreate = can(currentUser, 'createLeads');
+  const canDelete = can(currentUser, 'manage');
 
   const openCreateModal = () => {
     setEditingLead(null);
     setForm({
       ...emptyForm,
-      course_id: courses[0]?.id || 0,
-      branch_id: branches[0]?.id || 0,
-      source_id: sources[0]?.id || 0,
-      session_id: sessions.find((s) => s.is_current === 1)?.id || sessions[0]?.id || 0,
       counsellor_id: counsellors[0]?.id || 0,
     });
     setDuplicates([]);
@@ -139,7 +135,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
   };
 
   useEffect(() => {
-    if (openCreateTrigger > 0 && canEdit) {
+    if (openCreateTrigger > 0 && canCreate) {
       openCreateModal();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -171,7 +167,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
     const q = search.trim().toLowerCase();
     return leads.filter((l) => {
       if (stageFilter !== 'all' && l.stage !== stageFilter) return false;
-      if (courseFilter !== 'all' && String(l.course_id) !== courseFilter) return false;
+      if (courseFilter !== 'all' && !(l.course_ids ?? [l.course_id]).map(String).includes(courseFilter)) return false;
       if (branchFilter !== 'all' && String(l.branch_id) !== branchFilter) return false;
       if (counsellorFilter !== 'all' && String(l.counsellor_id || '') !== counsellorFilter) return false;
       if (sourceFilter !== 'all' && String(l.source_id) !== sourceFilter) return false;
@@ -201,12 +197,12 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
       qualification: lead.qualification || '',
       percentage_gpa: lead.percentage_gpa || '',
       entrance_score: lead.entrance_score || '',
-      course_id: lead.course_id,
-      branch_id: lead.branch_id,
+      course_ids: lead.course_ids?.length ? lead.course_ids : [lead.course_id],
+      branch_id: lead.branch_id || 0,
       counsellor_id: lead.counsellor_id || 0,
-      source_id: lead.source_id,
+      source_id: lead.source_id || 0,
       campaign_id: lead.campaign_id || 0,
-      session_id: lead.session_id,
+      session_id: lead.session_id || 0,
       stage: lead.stage,
       priority: lead.priority,
       classification: lead.classification,
@@ -220,16 +216,25 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
   const handleSaveLead = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (form.course_ids.length === 0) {
+      setFormError('Select at least one course.');
+      return;
+    }
+    if (!form.notes.trim()) {
+      setFormError('Counsellor notes are required.');
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
         ...form,
-        course_id: Number(form.course_id),
-        branch_id: Number(form.branch_id),
+        course_ids: form.course_ids,
+        course_id: form.course_ids[0],
+        branch_id: form.branch_id ? Number(form.branch_id) : null,
         counsellor_id: form.counsellor_id ? Number(form.counsellor_id) : null,
-        source_id: Number(form.source_id),
+        source_id: form.source_id ? Number(form.source_id) : null,
         campaign_id: form.campaign_id ? Number(form.campaign_id) : null,
-        session_id: Number(form.session_id),
+        session_id: form.session_id ? Number(form.session_id) : null,
         is_sample: 0,
       };
 
@@ -314,8 +319,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
         body: JSON.stringify({
           rows: importRows,
           course_id: importCourseId || courses[0]?.id,
-          branch_id: importBranchId || branches[0]?.id,
-          source_id: importSourceId || sources[0]?.id,
+          source_id: importSourceId || null,
           skipDuplicates: true,
         }),
       });
@@ -382,13 +386,12 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
               ))}
             </div>
 
-            {canEdit && (
+            {canCreate && (
               <button
                 type="button"
                 onClick={() => {
                   setImportCourseId(courses[0]?.id || 0);
-                  setImportBranchId(branches[0]?.id || 0);
-                  setImportSourceId(sources[0]?.id || 0);
+                  setImportSourceId(0);
                   setImportRows([]);
                   setImportStatus('');
                   setImportOpen(true);
@@ -409,7 +412,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
               Export Excel
             </button>
 
-            {canEdit && (
+            {canCreate && (
               <button
                 type="button"
                 onClick={openCreateModal}
@@ -613,7 +616,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                           className="w-9 h-6 rounded object-cover shrink-0 border border-slate-200 dark:border-slate-700"
                         />
                         <div className="min-w-0">
-                          <div className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[190px]">
+                          <div className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[190px]" title={lead.course_name}>
                             {lead.course_name}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -647,7 +650,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                       {lead.counsellor_name || <span className="text-slate-400">Unassigned</span>}
                     </td>
                     <td className="py-3 px-3">
-                      <div className="text-slate-700 dark:text-slate-300">{lead.source_name}</div>
+                      <div className="text-slate-700 dark:text-slate-300">{lead.source_name || '—'}</div>
                       <div className="font-mono text-[10px] text-slate-400 mt-0.5">
                         Next: {formatDateTime(lead.next_followup_at)}
                       </div>
@@ -842,23 +845,6 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                     />
                   </div>
-                  <div>
-                    <label className="block mb-1 font-medium">GPA / Percentage</label>
-                    <input
-                      value={form.percentage_gpa}
-                      onChange={(e) => setForm({ ...form, percentage_gpa: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                    />
-                  </div>
-                  <div>
-                    <label className="block mb-1 font-medium">Language / Entrance Level</label>
-                    <input
-                      value={form.entrance_score}
-                      onChange={(e) => setForm({ ...form, entrance_score: e.target.value })}
-                      placeholder="e.g. Beginner A1, JLPT N5"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                    />
-                  </div>
                 </div>
               </div>
 
@@ -867,45 +853,46 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   Goethe Kolleg Program & Routing
                 </div>
+                <div className="mb-3">
+                  <label className="block mb-1 font-medium">
+                    Courses * <span className="font-normal text-slate-500">(select one or more; the first one picked is the primary course)</span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 max-h-44 overflow-y-auto">
+                    {courses.map((c) => {
+                      const checked = form.course_ids.includes(c.id);
+                      const isPrimary = form.course_ids[0] === c.id;
+                      return (
+                        <label key={c.id} className="flex items-center gap-2 px-2 py-1 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setForm({
+                                ...form,
+                                course_ids: checked
+                                  ? form.course_ids.filter((id) => id !== c.id)
+                                  : [...form.course_ids, c.id],
+                              })
+                            }
+                          />
+                          <span className="truncate">{c.name}</span>
+                          {isPrimary && form.course_ids.length > 1 && (
+                            <span className="ml-auto text-[10px] font-semibold uppercase text-indigo-600 dark:text-indigo-400">Primary</span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block mb-1 font-medium">Course *</label>
+                    <label className="block mb-1 font-medium">Academic Session</label>
                     <select
-                      required
-                      value={form.course_id}
-                      onChange={(e) => setForm({ ...form, course_id: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                    >
-                      {courses.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block mb-1 font-medium">Campus / Branch *</label>
-                    <select
-                      required
-                      value={form.branch_id}
-                      onChange={(e) => setForm({ ...form, branch_id: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                    >
-                      {branches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block mb-1 font-medium">Academic Session *</label>
-                    <select
-                      required
                       value={form.session_id}
                       onChange={(e) => setForm({ ...form, session_id: Number(e.target.value) })}
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                     >
+                      <option value={0}>Not specified</option>
                       {sessions.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name}
@@ -914,31 +901,16 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block mb-1 font-medium">Lead Source *</label>
+                    <label className="block mb-1 font-medium">Lead Source</label>
                     <select
-                      required
                       value={form.source_id}
                       onChange={(e) => setForm({ ...form, source_id: Number(e.target.value) })}
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                     >
+                      <option value={0}>Not specified</option>
                       {sources.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block mb-1 font-medium">Campaign</label>
-                    <select
-                      value={form.campaign_id}
-                      onChange={(e) => setForm({ ...form, campaign_id: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                    >
-                      <option value={0}>Direct / None</option>
-                      {campaigns.map((cmp) => (
-                        <option key={cmp.id} value={cmp.id}>
-                          {cmp.name}
                         </option>
                       ))}
                     </select>
@@ -970,18 +942,6 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                       <option value="Low">Low</option>
                     </select>
                   </div>
-                  <div>
-                    <label className="block mb-1 font-medium">Classification</label>
-                    <select
-                      value={form.classification}
-                      onChange={(e) => setForm({ ...form, classification: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                    >
-                      <option value="Hot">Hot</option>
-                      <option value="Warm">Warm</option>
-                      <option value="Cold">Cold</option>
-                    </select>
-                  </div>
                   {!editingLead && (
                     <div>
                       <label className="block mb-1 font-medium">Initial Stage</label>
@@ -1001,8 +961,9 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block mb-1 font-medium">Counsellor Notes</label>
+                  <label className="block mb-1 font-medium">Counsellor Notes *</label>
                   <textarea
+                    required
                     rows={2}
                     value={form.notes}
                     onChange={(e) => setForm({ ...form, notes: e.target.value })}
@@ -1059,21 +1020,11 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                 ))}
               </select>
               <select
-                value={importBranchId}
-                onChange={(e) => setImportBranchId(Number(e.target.value))}
-                className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-              >
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-              <select
                 value={importSourceId}
                 onChange={(e) => setImportSourceId(Number(e.target.value))}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
               >
+                <option value={0}>Source: not specified</option>
                 {sources.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}

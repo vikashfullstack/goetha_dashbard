@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Mail, MessageSquare, Phone, Plus, Send, Trash2 } from 'lucide-react';
 import { apiFetch, formatDateTime } from '../lib/api';
+import { can } from '../lib/permissions';
 import type { CommunicationLog, LeadRecord, MessageTemplate, User } from '../types';
 
 interface CommunicationsViewProps {
@@ -34,8 +35,8 @@ export const CommunicationsView: React.FC<CommunicationsViewProps> = ({
   const [tplChannel, setTplChannel] = useState<'WhatsApp' | 'Email'>('WhatsApp');
   const [tplBody, setTplBody] = useState('');
 
-  const canEdit = currentUser.role !== 'viewer';
-  const canManageTemplates = currentUser.role === 'super_admin' || currentUser.role === 'admissions_manager';
+  const canEdit = can(currentUser, 'workLeads');
+  const canManageTemplates = can(currentUser, 'manageMarketing');
 
   const loadComms = async () => {
     const res = await apiFetch<{ logs: CommunicationLog[]; templates: MessageTemplate[] }>(

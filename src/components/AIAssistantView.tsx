@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { can } from '../lib/permissions';
 import type { AIPromptTemplate, LeadRecord, User } from '../types';
 
 interface AIAssistantViewProps {
@@ -64,8 +65,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   const [pSystem, setPSystem] = useState('');
   const [pUser, setPUser] = useState('');
 
-  const canEdit = currentUser.role !== 'viewer';
-  const canDelete = currentUser.role === 'super_admin' || currentUser.role === 'admissions_manager';
+  const canEdit = can(currentUser, 'workLeads');
+  const canDelete = can(currentUser, 'manage');
 
   const loadPrompts = async () => {
     const res = await apiFetch<{ prompts: AIPromptTemplate[] }>('/api/ai/prompts');

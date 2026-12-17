@@ -4,17 +4,21 @@ import {
   Building2,
   Calendar,
   FileClock,
+  Megaphone,
   Plus,
   Settings,
   Trash2,
   Users,
 } from 'lucide-react';
 import { apiFetch, formatCurrency, formatDateTime, GOETHE_ASSETS } from '../lib/api';
+import { can, ROLE_LABELS } from '../lib/permissions';
 import type {
   AcademicSession,
   AuditLogItem,
   Branch,
+  Campaign,
   Course,
+  LeadSource,
   NotificationSettings,
   User,
 } from '../types';
@@ -29,12 +33,17 @@ interface AdminOverview {
   branches: Branch[];
   courses: Course[];
   sessions: AcademicSession[];
-  settings: NotificationSettings;
+  sources: LeadSource[];
+  campaigns: Campaign[];
+  settings: NotificationSettings | null;
   audit_logs: AuditLogItem[];
 }
 
+type AdminTab = 'courses' | 'users' | 'branches' | 'sessions' | 'marketing' | 'settings' | 'audit';
+
 export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlobal }) => {
-  const [tab, setTab] = useState<'courses' | 'users' | 'branches' | 'sessions' | 'settings' | 'audit'>('courses');
+  const isManager = can(currentUser, 'manage');
+  const [tab, setTab] = useState<AdminTab>(isManager ? 'courses' : 'marketing');
   const [data, setData] = useState<AdminOverview | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -65,6 +74,16 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
   const [sEnd, setSEnd] = useState('');
   const [sCurrent, setSCurrent] = useState(true);
 
+  const [srcName, setSrcName] = useState('');
+  const [srcChannel, setSrcChannel] = useState('Paid Social');
+
+  const [cmpName, setCmpName] = useState('');
+  const [cmpCode, setCmpCode] = useState('');
+  const [cmpSource, setCmpSource] = useState('');
+  const [cmpBudget, setCmpBudget] = useState('');
+  const [cmpStart, setCmpStart] = useState('');
+  const [cmpEnd, setCmpEnd] = useState('');
+
   const [settingsForm, setSettingsForm] = useState<NotificationSettings | null>(null);
 
   const isSuperAdmin = currentUser.role === 'super_admin';
@@ -76,6 +95,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
       setSettingsForm(res.settings);
       if (!cBranch && res.branches[0]) setCBranch(String(res.branches[0].id));
       if (!uBranch && res.branches[0]) setUBranch(String(res.branches[0].id));
+      if (!cmpSource && res.sources[0]) setCmpSource(String(res.sources[0].id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load administration data');
     }
@@ -113,6 +133,57 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
       onRefreshGlobal();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create user');
+    }
+  };
+
+  const handleCreateSource = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/admin/sources', {
+        method: 'POST',
+        body: JSON.stringify({ name: srcName, channel_type: srcChannel }),
+      });
+      setSrcName('');
+      flash('Lead source added.');
+      await loadAdmin();
+      onRefreshGlobal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add lead source');
+    }
+  };
+
+  const handleCreateCampaign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/admin/campaigns', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: cmpName,
+          code: cmpCode,
+          source_id: Number(cmpSource),
+          budget: Number(cmpBudget) || 0,
+          start_date: cmpStart,
+          end_date: cmpEnd,
+        }),
+      });
+      setCmpName('');
+      setCmpCode('');
+      setCmpBudget('');
+      flash('Campaign added.');
+      await loadAdmin();
+      onRefreshGlobal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add campaign');
+    }
+  };
+
+  const handleCampaignStatus = async (id: number, status: string) => {
+    try {
+      await apiFetch(`/api/admin/campaigns/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      await loadAdmin();
+      onRefreshGlobal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update campaign');
     }
   };
 
@@ -192,14 +263,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
         <div className="flex flex-wrap items-center gap-1">
           {(
             [
-              { id: 'courses', label: 'Courses Catalog', icon: <BookOpen className="w-3.5 h-3.5" /> },
-              { id: 'users', label: 'Users & RBAC', icon: <Users className="w-3.5 h-3.5" /> },
-              { id: 'branches', label: 'Campuses', icon: <Building2 className="w-3.5 h-3.5" /> },
-              { id: 'sessions', label: 'Sessions', icon: <Calendar className="w-3.5 h-3.5" /> },
-              { id: 'settings', label: 'Notifications', icon: <Settings className="w-3.5 h-3.5" /> },
-              { id: 'audit', label: 'Audit Logs', icon: <FileClock className="w-3.5 h-3.5" /> },
+              { id: 'courses', label: 'Courses Catalog', icon: <BookOpen className="w-3.5 h-3.5" />, managerOnly: true },
+              { id: 'users', label: 'Users & Roles', icon: <Users className="w-3.5 h-3.5" />, managerOnly: true },
+              { id: 'branches', label: 'Campuses', icon: <Building2 className="w-3.5 h-3.5" />, managerOnly: true },
+              { id: 'sessions', label: 'Sessions', icon: <Calendar className="w-3.5 h-3.5" />, managerOnly: true },
+              { id: 'marketing', label: 'Sources & Campaigns', icon: <Megaphone className="w-3.5 h-3.5" />, managerOnly: false },
+              { id: 'settings', label: 'Notifications', icon: <Settings className="w-3.5 h-3.5" />, managerOnly: true },
+              { id: 'audit', label: 'Audit Logs', icon: <FileClock className="w-3.5 h-3.5" />, managerOnly: true },
             ] as const
-          ).map((t) => (
+          ).filter((t) => isManager || !t.managerOnly).map((t) => (
             <button
               key={t.id}
               type="button"
@@ -387,7 +459,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
                           <div className="font-semibold">{u.full_name}</div>
                           <div className="text-[11px] text-slate-500">{u.email}</div>
                         </td>
-                        <td className="p-3 capitalize">{u.role.replace('_', ' ')}</td>
+                        <td className="p-3">{ROLE_LABELS[u.role] ?? u.role}</td>
                         <td className="p-3 text-slate-500">{u.branch_name || 'All Campuses'}</td>
                         <td className="p-3 text-right">
                           {isSuperAdmin ? (
@@ -454,10 +526,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
                     onChange={(e) => setURole(e.target.value as User['role'])}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                   >
-                    <option value="counsellor">Counsellor</option>
-                    <option value="admissions_manager">Admissions Manager</option>
-                    <option value="super_admin">Super Admin</option>
-                    <option value="viewer">Viewer / Auditor</option>
+                    {(Object.keys(ROLE_LABELS) as User['role'][]).map((r) => (
+                      <option key={r} value={r}>
+                        {ROLE_LABELS[r]}
+                      </option>
+                    ))}
                   </select>
                   <select
                     value={uBranch}
@@ -593,6 +666,117 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onRefreshGlob
           )}
 
           {/* Audit Logs */}
+          {/* Lead Sources & Campaigns (Admin + Marketing) */}
+          {tab === 'marketing' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-8 space-y-6">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                  <div className="p-3 font-semibold border-b border-slate-200 dark:border-slate-800">Campaigns</div>
+                  <table className="w-full">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-left text-[11px] text-slate-500">
+                        <th className="p-3">Campaign</th>
+                        <th className="p-3">Source</th>
+                        <th className="p-3">Dates</th>
+                        <th className="p-3 text-right">Budget</th>
+                        <th className="p-3 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {data.campaigns.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="p-4 text-center text-slate-500">No campaigns yet.</td>
+                        </tr>
+                      )}
+                      {data.campaigns.map((c) => (
+                        <tr key={c.id}>
+                          <td className="p-3">
+                            <div className="font-semibold">{c.name}</div>
+                            <div className="font-mono text-[11px] text-slate-500">{c.code}</div>
+                          </td>
+                          <td className="p-3 text-slate-500">{c.source_name}</td>
+                          <td className="p-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                            {c.start_date} → {c.end_date}
+                          </td>
+                          <td className="p-3 text-right font-mono">{formatCurrency(c.budget)}</td>
+                          <td className="p-3 text-right">
+                            <select
+                              value={c.status}
+                              onChange={(e) => void handleCampaignStatus(c.id, e.target.value)}
+                              className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px]"
+                            >
+                              <option value="Active">Active</option>
+                              <option value="Paused">Paused</option>
+                              <option value="Completed">Completed</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                  <div className="p-3 font-semibold border-b border-slate-200 dark:border-slate-800">Lead Sources</div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {data.sources.map((src) => (
+                      <div key={src.id} className="p-3 flex items-center justify-between">
+                        <span className="font-medium">{src.name}</span>
+                        <span className="text-[11px] text-slate-500">{src.channel_type}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-span-4 space-y-6">
+                <form onSubmit={handleCreateCampaign} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-x p-5 space-y-3 h-fit">
+                  <div className="font-display text-sm font-semibold">Add Campaign</div>
+                  <input required value={cmpName} onChange={(e) => setCmpName(e.target.value)} placeholder="Campaign name" className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950" />
+                  <input required value={cmpCode} onChange={(e) => setCmpCode(e.target.value)} placeholder="Code (e.g. GER-SUM27)" className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950" />
+                  <select required value={cmpSource} onChange={(e) => setCmpSource(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
+                    {data.sources.map((src) => (
+                      <option key={src.id} value={src.id}>
+                        {src.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input type="number" min={0} value={cmpBudget} onChange={(e) => setCmpBudget(e.target.value)} placeholder="Budget (INR)" className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950" />
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="block text-[11px] text-slate-500">Start</span>
+                      <input type="date" required value={cmpStart} onChange={(e) => setCmpStart(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950" />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="block text-[11px] text-slate-500">End</span>
+                      <input type="date" required value={cmpEnd} onChange={(e) => setCmpEnd(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950" />
+                    </label>
+                  </div>
+                  <button type="submit" className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium cursor-pointer">
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Campaign
+                  </button>
+                </form>
+
+                <form onSubmit={handleCreateSource} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-x p-5 space-y-3 h-fit">
+                  <div className="font-display text-sm font-semibold">Add Lead Source</div>
+                  <input required value={srcName} onChange={(e) => setSrcName(e.target.value)} placeholder="Source name (e.g. YouTube Ads)" className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950" />
+                  <select value={srcChannel} onChange={(e) => setSrcChannel(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
+                    {['Organic Web', 'Paid Search', 'Paid Social', 'Offline', 'Events', 'Referral', 'Messaging', 'Other'].map((ch) => (
+                      <option key={ch} value={ch}>
+                        {ch}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="submit" className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium cursor-pointer">
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Source
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
           {tab === 'audit' && (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
               <table className="w-full">

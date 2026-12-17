@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Award, PhoneCall, Target, UserCheck } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { can } from '../lib/permissions';
 import type { Counsellor, LeadRecord, User } from '../types';
 
 interface CounsellorsViewProps {
@@ -20,7 +21,7 @@ export const CounsellorsView: React.FC<CounsellorsViewProps> = ({
   const [targetCounsellorId, setTargetCounsellorId] = useState<string>('');
   const [assignMsg, setAssignMsg] = useState('');
 
-  const canAssign = currentUser.role === 'super_admin' || currentUser.role === 'admissions_manager';
+  const canAssign = can(currentUser, 'manage');
 
   const handleQuickAssign = async (e: React.FormEvent) => {
     e.preventDefault();
