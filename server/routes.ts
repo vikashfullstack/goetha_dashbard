@@ -22,7 +22,8 @@ function parseCourseIds(body: Record<string, unknown>): number[] | null {
 async function setLeadCourses(leadId: number, courseIds: number[]): Promise<void> {
   await db.prepare('DELETE FROM lead_courses WHERE lead_id = ?').run(leadId);
   for (const cid of courseIds) {
-    await db.prepare('INSERT INTO lead_courses (lead_id, course_id) VALUES (?, ?)').run(leadId, cid);
+    // lead_courses has no id column, so say what to return (run() would otherwise add RETURNING id)
+    await db.prepare('INSERT INTO lead_courses (lead_id, course_id) VALUES (?, ?) RETURNING lead_id').run(leadId, cid);
   }
 }
 
