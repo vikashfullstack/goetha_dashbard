@@ -12,7 +12,9 @@ async function startServer() {
   await initDatabase();
 
   const app = express();
+  app.set('trust proxy', 1); // real client IP behind the reverse proxy (contact form rate limit)
   app.use(express.json({ limit: '5mb' }));
+  app.use(express.urlencoded({ extended: false, limit: '100kb' })); // plain HTML <form> posts
   app.use('/api', createApiRouter());
 
   if (!isProd) {

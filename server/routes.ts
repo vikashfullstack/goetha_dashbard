@@ -709,6 +709,149 @@ export function createApiRouter(): Router {
     res.json({ duplicates });
   });
 
+  // ---------------- Public website contact form → new lead ----------------
+  const contactAllowedOrigins = (process.env.CONTACT_ALLOWED_ORIGINS || '*').split(',').map((s) => s.trim()).filter(Boolean);
+  const contactHits = new Map<string, number[]>();
+  const CONTACT_WINDOW_MS = 15 * 60 * 1000;
+  const CONTACT_MAX_PER_WINDOW = 10;
+
+  function setContactCors(req: Request, res: Response): void {
+    const origin = req.headers.origin;
+    if (contactAllowedOrigins.includes('*')) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    } else if (origin && contactAllowedOrigins.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Api-Key');
+  }
+
+  router.options('/contact', (req: Request, res: Response) => {
+    setContactCors(req, res);
+    res.sendStatus(204);
+  });
+
+  router.post('/contact', async (req: Request, res: Response) => {
+    setContactCors(req, res);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+
+    const requiredKey = process.env.CONTACT_API_KEY;
+    if (requiredKey && req.headers['x-api-key'] !== requiredKey && body.api_key !== requiredKey) {
+      res.status(401).json({ error: 'Invalid API key' });
+      return;
+    }
+
+    // Honeypot: real visitors never fill this hidden field; pretend success to bots.
+    if (String(body.website ?? body._gotcha ?? '').trim()) {
+      res.status(201).json({ success: true });
+      return;
+    }
+
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const recent = (contactHits.get(ip) ?? []).filter((t) => now - t < CONTACT_WINDOW_MS);
+    if (recent.length >= CONTACT_MAX_PER_WINDOW) {
+      res.status(429).json({ error: 'Too many submissions. Please try again later.' });
+      return;
+    }
+    recent.push(now);
+    contactHits.set(ip, recent);
+
+    const str = (v: unknown, max = 500) => String(v ?? '').trim().slice(0, max);
+    const fullName = str(body.full_name ?? body.name, 150);
+    const email = str(body.email, 200);
+    const phone = str(body.phone ?? body.mobile, 30);
+    const message = str(body.message ?? body.notes, 3000);
+    const city = str(body.city, 100) || null;
+    const courseInput = str(body.course_id ?? body.course, 200);
+
+    if (!fullName || !email || !phone) {
+      res.status(400).json({ error: 'Name, email and phone are required' });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please provide a valid email address' });
+      return;
+    }
+    if (phone.replace(/\D/g, '').length < 6) {
+      res.status(400).json({ error: 'Please provide a valid phone number' });
+      return;
+    }
+
+    // Match the requested course by id, code or name; otherwise fall back to the first active course.
+    let course: { id: number; name: string } | undefined;
+    if (courseInput) {
+      course = (/^\d+$/.test(courseInput)
+        ? await db.prepare('SELECT id, name FROM courses WHERE id = ? AND is_active = 1').get(Number(courseInput))
+        : await db.prepare('SELECT id, name FROM courses WHERE is_active = 1 AND (LOWER(code) = LOWER(?) OR LOWER(name) = LOWER(?)) ORDER BY id LIMIT 1').get(courseInput, courseInput)
+      ) as { id: number; name: string } | undefined;
+    }
+    const courseMatched = !!course;
+    if (!course) {
+      course = await db.prepare('SELECT id, name FROM courses WHERE is_active = 1 ORDER BY is_sample ASC, id ASC LIMIT 1').get() as { id: number; name: string } | undefined;
+    }
+    if (!course) {
+      res.status(503).json({ error: 'No courses are configured yet' });
+      return;
+    }
+
+    let source = await db.prepare("SELECT id FROM lead_sources WHERE name ILIKE '%website%' ORDER BY id LIMIT 1").get() as { id: number } | undefined;
+    if (!source) {
+      source = { id: Number((await db.prepare('INSERT INTO lead_sources (name, channel_type) VALUES (?, ?)').run('Website Contact Form', 'Organic Web')).lastInsertRowid) };
+    }
+
+    const notes = [
+      'Submitted via website contact form.',
+      message ? `Message: ${message}` : '',
+      courseInput && !courseMatched ? `Course requested: ${courseInput}` : '',
+    ].filter(Boolean).join('\n');
+
+    const createdId = await db.transaction(async () => {
+      const uid = await generateStudentUid();
+      const ts = new Date().toISOString();
+      const nextFollow = hoursFromNowIso(24);
+
+      const stId = (await db.prepare(`
+        INSERT INTO students (student_uid, full_name, email, phone, city, is_sample, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+      `).run(uid, fullName, email, phone, city, ts, ts)).lastInsertRowid;
+
+      const leadId = (await db.prepare(`
+        INSERT INTO leads (
+          student_id, course_id, source_id, stage, priority, classification, lead_score, notes,
+          next_followup_at, is_sample, created_at, updated_at
+        ) VALUES (?, ?, ?, 'New Lead', 'Medium', 'Unclassified', 50, ?, ?, 0, ?, ?)
+      `).run(stId, course!.id, source!.id, notes, nextFollow, ts, ts)).lastInsertRowid;
+
+      await setLeadCourses(Number(leadId), [course!.id]);
+
+      await db.prepare(`
+        INSERT INTO admission_history (lead_id, from_stage, to_stage, changed_by_user_id, note, created_at)
+        VALUES (?, NULL, 'New Lead', NULL, 'Lead created from website contact form', ?)
+      `).run(leadId, ts);
+
+      await db.prepare(`
+        INSERT INTO follow_up_tasks (lead_id, counsellor_id, title, task_type, due_at, status, priority, is_sample, created_at)
+        VALUES (?, NULL, ?, 'Call', ?, 'Pending', 'Medium', 0, ?)
+      `).run(leadId, `Initial contact: ${fullName}`, nextFollow, ts);
+
+      const managers = await db.prepare("SELECT id FROM users WHERE role IN ('super_admin', 'admin') AND is_active = 1").all() as Array<{ id: number }>;
+      for (const m of managers) {
+        await db.prepare(`
+          INSERT INTO notifications (user_id, title, message, type, link_tab, related_lead_id)
+          VALUES (?, 'New Website Enquiry', ?, 'assignment', 'leads', ?)
+        `).run(m.id, `${fullName} (${uid}) submitted the website contact form.`, leadId);
+      }
+
+      await writeAudit(undefined, 'CREATE_LEAD', 'lead', leadId, `Website contact form lead ${uid} (${fullName})`);
+      return leadId;
+    })();
+
+    broadcastEvent('lead_created', { leadId: createdId });
+    res.status(201).json({ success: true, id: createdId });
+  });
+
   router.post('/leads', requireAuth, requireRoles(...ROLES.leadCreate), async (req: AuthedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const fullName = String(body.full_name || '').trim();
