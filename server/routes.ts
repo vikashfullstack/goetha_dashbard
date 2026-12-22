@@ -779,7 +779,8 @@ export function createApiRouter(): Router {
       return;
     }
 
-    // Match the requested course by id, code or name; otherwise fall back to the first active course.
+    // Match an explicitly requested course. Contacts without a valid course choice
+    // belong to the undecided bucket instead of being assigned the first catalog course.
     let course: { id: number; name: string } | undefined;
     if (courseInput) {
       course = (/^\d+$/.test(courseInput)
@@ -789,7 +790,18 @@ export function createApiRouter(): Router {
     }
     const courseMatched = !!course;
     if (!course) {
-      course = await db.prepare('SELECT id, name FROM courses WHERE is_active = 1 ORDER BY is_sample ASC, id ASC LIMIT 1').get() as { id: number; name: string } | undefined;
+      const branch = await db.prepare('SELECT id FROM branches WHERE is_active = 1 ORDER BY is_sample ASC, id ASC LIMIT 1').get() as { id: number } | undefined;
+      if (branch) {
+        const undecidedCode = 'CONTACT-UNDECIDED';
+        course = await db.prepare('SELECT id, name FROM courses WHERE code = ? AND is_active = 1').get(undecidedCode) as { id: number; name: string } | undefined;
+        if (!course) {
+          const created = await db.prepare(`
+            INSERT INTO courses (code, name, department, degree_level, duration, tuition_fee, seats_total, image_url, branch_id, is_active, is_sample)
+            VALUES (?, 'Undecided', 'Unclassified enquiry', 'Course to be confirmed', 'TBC', 0, 0, NULL, ?, 1, 0)
+          `).run(undecidedCode, branch.id);
+          course = { id: created.lastInsertRowid, name: 'Undecided' };
+        }
+      }
     }
     if (!course) {
       res.status(503).json({ error: 'No courses are configured yet' });

@@ -82,6 +82,58 @@ const emptyForm = {
   notes: '',
 };
 
+const phoneCountryCodes = [
+  ['IN', 'India', '+91'], ['US', 'United States', '+1'], ['GB', 'United Kingdom', '+44'],
+  ['CA', 'Canada', '+1'], ['AU', 'Australia', '+61'], ['NZ', 'New Zealand', '+64'],
+  ['AE', 'United Arab Emirates', '+971'], ['SA', 'Saudi Arabia', '+966'], ['QA', 'Qatar', '+974'],
+  ['OM', 'Oman', '+968'], ['KW', 'Kuwait', '+965'], ['BH', 'Bahrain', '+973'],
+  ['SG', 'Singapore', '+65'], ['MY', 'Malaysia', '+60'], ['PK', 'Pakistan', '+92'],
+  ['BD', 'Bangladesh', '+880'], ['NP', 'Nepal', '+977'], ['LK', 'Sri Lanka', '+94'],
+  ['DE', 'Germany', '+49'], ['FR', 'France', '+33'], ['IT', 'Italy', '+39'],
+  ['ES', 'Spain', '+34'], ['NL', 'Netherlands', '+31'], ['IE', 'Ireland', '+353'],
+  ['ZA', 'South Africa', '+27'], ['NG', 'Nigeria', '+234'], ['KE', 'Kenya', '+254'],
+  ['BR', 'Brazil', '+55'], ['MX', 'Mexico', '+52'], ['JP', 'Japan', '+81'],
+  ['CN', 'China', '+86'], ['KR', 'South Korea', '+82'], ['PH', 'Philippines', '+63'],
+  ['ID', 'Indonesia', '+62'], ['TH', 'Thailand', '+66'], ['TR', 'Türkiye', '+90'],
+  ['RU', 'Russia', '+7'],
+];
+
+function PhoneInput({ value, onChange, required = false, placeholder = 'Phone number' }: {
+  value: string;
+  onChange: (value: string) => void;
+  required?: boolean;
+  placeholder?: string;
+}) {
+  const match = value.match(/^\+(\d{1,3})(?:\s+|$)/);
+  const matchedCountry = match && phoneCountryCodes.find(([, , dial]) => dial === `+${match[1]}`);
+  const country = matchedCountry ?? phoneCountryCodes[0];
+  const dial = country[2];
+  const localValue = value.startsWith(dial) ? value.slice(dial.length).trimStart() : value.replace(/^\+\d{1,3}\s*/, '');
+
+  return (
+    <div className="flex w-full">
+      <select
+        aria-label="Country calling code"
+        value={dial}
+        onChange={(event) => onChange(`${event.target.value}${localValue ? ` ${localValue}` : ''}`)}
+        className="max-w-[145px] px-2 py-2 rounded-l-lg border border-r-0 border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs"
+      >
+        {phoneCountryCodes.map(([code, name, callingCode]) => (
+          <option key={code} value={callingCode}>{name} ({callingCode})</option>
+        ))}
+      </select>
+      <input
+        type="tel"
+        required={required}
+        value={localValue}
+        onChange={(event) => onChange(`${dial}${event.target.value ? ` ${event.target.value}` : ''}`)}
+        placeholder={placeholder}
+        className="min-w-0 flex-1 px-3 py-2 rounded-r-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+      />
+    </div>
+  );
+}
+
 export const LeadsView: React.FC<LeadsViewProps> = ({
   currentUser,
   leads,
@@ -768,12 +820,11 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                   </div>
                   <div>
                     <label className="block mb-1 font-medium">Phone / WhatsApp *</label>
-                    <input
+                    <PhoneInput
                       required
                       value={form.phone}
-                      onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                      placeholder="+91 98..."
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      onChange={(phone) => setForm({ ...form, phone })}
+                      placeholder="98..."
                     />
                   </div>
                   <div>
@@ -823,10 +874,10 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                   </div>
                   <div>
                     <label className="block mb-1 font-medium">Guardian Phone</label>
-                    <input
+                    <PhoneInput
                       value={form.guardian_phone}
-                      onChange={(e) => setForm({ ...form, guardian_phone: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      onChange={(guardian_phone) => setForm({ ...form, guardian_phone })}
+                      placeholder="Phone number"
                     />
                   </div>
                   <div>
