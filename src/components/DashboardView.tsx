@@ -336,7 +336,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {(analytics?.funnel || []).map((row) => {
               const width = Math.max(row.count > 0 ? 6 : 0, Math.round((row.count / maxFunnel) * 100));
               const barColor =
-                row.stage === 'Admitted'
+                (row.stage === 'Enrolled' || row.stage === 'Admitted')
                   ? 'bg-emerald-600'
                   : row.stage === 'Not Interested / Lost'
                   ? 'bg-slate-400 dark:bg-slate-600'
@@ -537,7 +537,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-[11px] text-slate-500 dark:text-slate-400">
                   <th className="pb-2.5 font-medium">Counsellor</th>
                   <th className="pb-2.5 font-medium text-right">Leads</th>
-                  <th className="pb-2.5 font-medium text-right">Admitted</th>
+                  <th className="pb-2.5 font-medium text-right">Enrolled</th>
                   <th className="pb-2.5 font-medium text-right">Conv %</th>
                   <th className="pb-2.5 font-medium text-right">Calls Today</th>
                 </tr>

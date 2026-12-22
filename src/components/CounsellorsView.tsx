@@ -130,7 +130,7 @@ export const CounsellorsView: React.FC<CounsellorsViewProps> = ({
                   <div className="font-mono text-base font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                     {c.admitted_count ?? 0}
                   </div>
-                  <div className="text-[10px] text-slate-500">Admitted</div>
+                  <div className="text-[10px] text-slate-500">Enrolled</div>
                 </div>
                 <div>
                   <div className="font-mono text-base font-bold tabular-nums text-amber-700 dark:text-amber-400">

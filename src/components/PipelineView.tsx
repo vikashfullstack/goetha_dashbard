@@ -54,7 +54,7 @@ export const PipelineView: React.FC<PipelineViewProps> = ({
         {PIPELINE_STAGES.map((stage) => {
           const items = leads.filter((l) => l.stage === stage);
           const headerAccent =
-            stage === 'Admitted'
+            stage === 'Enrolled'
               ? 'text-emerald-700 dark:text-emerald-400'
               : stage === 'Not Interested / Lost'
               ? 'text-slate-500'

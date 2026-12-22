@@ -680,7 +680,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                     <td className="py-3 px-3">
                       <span
                         className={`font-medium ${
-                          lead.stage === 'Admitted'
+                          lead.stage === 'Enrolled'
                             ? 'text-emerald-700 dark:text-emerald-400'
                             : lead.stage === 'Not Interested / Lost'
                             ? 'text-slate-500'

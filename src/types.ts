@@ -6,10 +6,11 @@ export const PIPELINE_STAGES = [
   'Contacted',
   'Interested',
   'Counselling Scheduled',
+  'Fee Related Issues',
   'Application in Progress',
   'Application Submitted',
   'Fee Pending',
-  'Admitted',
+  'Enrolled',
   'Not Interested / Lost',
   'Future Follow-up',
 ] as const;

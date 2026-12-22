@@ -49,10 +49,11 @@ const VALID_STAGES = new Set([
   'Contacted',
   'Interested',
   'Counselling Scheduled',
+  'Fee Related Issues',
   'Application in Progress',
   'Application Submitted',
   'Fee Pending',
-  'Admitted',
+  'Enrolled',
   'Not Interested / Lost',
   'Future Follow-up',
 ]);
@@ -385,7 +386,7 @@ export function createApiRouter(): Router {
 
     const total_enquiries = allLeads.length;
     const new_leads = allLeads.filter((l) => l.stage === 'New Lead').length;
-    const admitted = allLeads.filter((l) => l.stage === 'Admitted').length;
+    const admitted = allLeads.filter((l) => l.stage === 'Enrolled' || l.stage === 'Admitted').length;
     const lost = allLeads.filter((l) => l.stage === 'Not Interested / Lost').length;
     const active_leads = total_enquiries - admitted - lost;
     const conversion_rate = total_enquiries > 0 ? Number(((admitted / total_enquiries) * 100).toFixed(1)) : 0;
@@ -445,7 +446,7 @@ export function createApiRouter(): Router {
       const entry = dailyMap.get(day);
       if (entry) {
         entry.enquiries += 1;
-        if (l.stage === 'Admitted') entry.admissions += 1;
+        if (l.stage === 'Enrolled' || l.stage === 'Admitted') entry.admissions += 1;
       }
     }
     const daily_trend = Array.from(dailyMap.entries()).map(([date, val]) => ({
@@ -465,7 +466,7 @@ export function createApiRouter(): Router {
       const entry = monthlyMap.get(month);
       if (entry) {
         entry.enquiries += 1;
-        if (l.stage === 'Admitted') entry.admissions += 1;
+        if (l.stage === 'Enrolled' || l.stage === 'Admitted') entry.admissions += 1;
       }
     }
     const monthly_trend = Array.from(monthlyMap.entries()).map(([month, val]) => ({
@@ -479,7 +480,7 @@ export function createApiRouter(): Router {
         const k = keyFn(l);
         const cur = map.get(k) || { total: 0, admitted: 0 };
         cur.total += 1;
-        if (l.stage === 'Admitted') cur.admitted += 1;
+        if (l.stage === 'Enrolled' || l.stage === 'Admitted') cur.admitted += 1;
         map.set(k, cur);
       }
       return map;
@@ -502,7 +503,7 @@ export function createApiRouter(): Router {
     const course_breakdown = allCourses.map((crs) => {
       const matching = allLeads.filter((l) => (l.course_ids ?? []).includes(crs.id));
       const total = matching.length;
-      const adm = matching.filter((l) => l.stage === 'Admitted').length;
+      const adm = matching.filter((l) => l.stage === 'Enrolled' || l.stage === 'Admitted').length;
       return {
         code: crs.code,
         course: crs.name,
@@ -556,8 +557,8 @@ export function createApiRouter(): Router {
     const counsellor_performance = isMarketing ? [] : (await Promise.all(counsellorRows.map(async (c) => {
       const cLeads = await db.prepare(`SELECT stage FROM leads l WHERE l.counsellor_id = ? AND ${scopeLeadFilter}`).all(c.id) as Array<{ stage: string }>;
       const total_leads = cLeads.length;
-      const admitted_count = cLeads.filter((x) => x.stage === 'Admitted').length;
-      const active_leads = cLeads.filter((x) => x.stage !== 'Admitted' && x.stage !== 'Not Interested / Lost').length;
+      const admitted_count = cLeads.filter((x) => x.stage === 'Enrolled' || x.stage === 'Admitted').length;
+      const active_leads = cLeads.filter((x) => x.stage !== 'Enrolled' && x.stage !== 'Admitted' && x.stage !== 'Not Interested / Lost').length;
       const conv = total_leads > 0 ? Number(((admitted_count / total_leads) * 100).toFixed(1)) : 0;
 
       const calls_today = (await db.prepare(`
@@ -1098,6 +1099,7 @@ export function createApiRouter(): Router {
       const autoFollowStages: Record<string, { type: string; hours: number; title: string }> = {
         'Contacted': { type: 'WhatsApp', hours: 48, title: `Share Goethe Kolleg brochure & demo invite: ${existing.full_name}` },
         'Counselling Scheduled': { type: 'Counselling Session', hours: 24, title: `Conduct counselling session: ${existing.full_name}` },
+        'Fee Related Issues': { type: 'Call', hours: 24, title: `Resolve fee related issue: ${existing.full_name}` },
         'Application in Progress': { type: 'Document Check', hours: 48, title: `Verify registration documents: ${existing.full_name}` },
         'Fee Pending': { type: 'Call', hours: 24, title: `Confirm course fee payment: ${existing.full_name}` },
         'Future Follow-up': { type: 'Call', hours: 168, title: `Next batch re-engagement: ${existing.full_name}` },
@@ -1113,7 +1115,7 @@ export function createApiRouter(): Router {
         await db.prepare('UPDATE leads SET next_followup_at = ? WHERE id = ?').run(dueAt, leadId);
       }
 
-      if (stage === 'Admitted') {
+      if (stage === 'Enrolled') {
         await db.prepare(`
           INSERT INTO notifications (user_id, title, message, type, link_tab, related_lead_id)
           VALUES (NULL, 'New Admission Confirmed', ?, 'admission', 'pipeline', ?)
@@ -1811,7 +1813,7 @@ export function createApiRouter(): Router {
         const commsToday = (await db.prepare("SELECT COUNT(*) as c FROM communication_logs WHERE substr(created_at, 1, 10) = ?").get(new Date().toISOString().slice(0, 10)) as { c: number }).c;
         const counsellors = await db.prepare(`
           SELECT u.full_name, COUNT(l.id) as total_leads,
-                 SUM(CASE WHEN l.stage = 'Admitted' THEN 1 ELSE 0 END) as admitted
+                 SUM(CASE WHEN l.stage IN ('Enrolled', 'Admitted') THEN 1 ELSE 0 END) as admitted
           FROM counsellors c
           JOIN users u ON u.id = c.user_id
           LEFT JOIN leads l ON l.counsellor_id = c.id

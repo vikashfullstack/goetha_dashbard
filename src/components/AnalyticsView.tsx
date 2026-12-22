@@ -28,7 +28,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           Code: c.code,
           Course: c.course,
           Enquiries: c.total,
-          Admitted: c.admitted,
+          Enrolled: c.admitted,
           'Conversion %': c.conversion_rate,
         })),
       },
@@ -37,7 +37,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         rows: analytics.source_breakdown.map((s) => ({
           Source: s.source,
           Enquiries: s.total,
-          Admitted: s.admitted,
+          Enrolled: s.admitted,
           'Conversion %': s.conversion_rate,
         })),
       },
@@ -46,7 +46,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         rows: analytics.branch_breakdown.map((b) => ({
           Campus: b.branch,
           Enquiries: b.total,
-          Admitted: b.admitted,
+          Enrolled: b.admitted,
           'Conversion %': b.conversion_rate,
         })),
       },
@@ -56,7 +56,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           Counsellor: c.full_name,
           Code: c.employee_code,
           Leads: c.total_leads ?? 0,
-          Admitted: c.admitted_count ?? 0,
+          Enrolled: c.admitted_count ?? 0,
           'Conversion %': c.conversion_rate ?? 0,
           'Calls Today': c.calls_today ?? 0,
         })),
@@ -81,8 +81,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     exportReportToPDF(
       'goethe-kolleg-admissions-report',
       'Goethe Kolleg — Admissions Performance Report',
-      `Scope: ${scope.toUpperCase()} | Total Enquiries: ${analytics.summary.total_enquiries} | Admitted: ${analytics.summary.admitted} (${analytics.summary.conversion_rate}%) | Collected: ${formatCurrency(analytics.summary.revenue_collected)}`,
-      ['Course Code', 'Course Name', 'Total Enquiries', 'Admitted', 'Conversion Rate (%)'],
+      `Scope: ${scope.toUpperCase()} | Total Enquiries: ${analytics.summary.total_enquiries} | Enrolled: ${analytics.summary.admitted} (${analytics.summary.conversion_rate}%) | Collected: ${formatCurrency(analytics.summary.revenue_collected)}`,
+      ['Course Code', 'Course Name', 'Total Enquiries', 'Enrolled', 'Conversion Rate (%)'],
       analytics.course_breakdown.map((c) => [c.code, c.course, c.total, c.admitted, `${c.conversion_rate}%`])
     );
   };
@@ -144,7 +144,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-[11px] text-slate-500">
                 <th className="pb-2.5 font-medium">Program</th>
                 <th className="pb-2.5 font-medium text-right">Enquiries</th>
-                <th className="pb-2.5 font-medium text-right">Admitted</th>
+                <th className="pb-2.5 font-medium text-right">Enrolled</th>
                 <th className="pb-2.5 font-medium text-right">Conversion Rate</th>
               </tr>
             </thead>
