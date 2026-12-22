@@ -155,6 +155,8 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
   const [branchFilter, setBranchFilter] = useState('all');
   const [counsellorFilter, setCounsellorFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkCounsellorId, setBulkCounsellorId] = useState('');
 
@@ -223,13 +225,16 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
       if (branchFilter !== 'all' && String(l.branch_id) !== branchFilter) return false;
       if (counsellorFilter !== 'all' && String(l.counsellor_id || '') !== counsellorFilter) return false;
       if (sourceFilter !== 'all' && String(l.source_id) !== sourceFilter) return false;
+      const createdDate = l.created_at.slice(0, 10);
+      if (dateFrom && createdDate < dateFrom) return false;
+      if (dateTo && createdDate > dateTo) return false;
       if (q) {
         const hay = `${l.full_name} ${l.email} ${l.phone} ${l.student_uid} ${l.course_name || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [leads, search, stageFilter, courseFilter, branchFilter, counsellorFilter, sourceFilter]);
+  }, [leads, search, stageFilter, courseFilter, branchFilter, counsellorFilter, sourceFilter, dateFrom, dateTo]);
 
   const openEditModal = (lead: LeadRecord) => {
     setEditingLead(lead);
@@ -543,6 +548,29 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
               </option>
             ))}
           </select>
+
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+            From
+            <input
+              type="date"
+              aria-label="Filter leads created from date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5"
+            />
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+            To
+            <input
+              type="date"
+              aria-label="Filter leads created to date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5"
+            />
+          </label>
 
           <span className="ml-auto text-xs text-slate-500 font-mono">
             {filteredLeads.length} record{filteredLeads.length === 1 ? '' : 's'}
