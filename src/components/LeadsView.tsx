@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { apiFetch, exportRowsToExcel, formatDateTime, GOETHE_ASSETS } from '../lib/api';
+import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import { can } from '../lib/permissions';
 import {
   PIPELINE_STAGES,
@@ -24,6 +25,7 @@ import {
   type DataScope,
   type LeadRecord,
   type LeadSource,
+  type Occupation,
   type User,
 } from '../types';
 
@@ -70,6 +72,8 @@ const emptyForm = {
   qualification: '12th / Higher Secondary',
   percentage_gpa: '',
   entrance_score: '',
+  occupation: 'Student' as Occupation,
+  country: DEFAULT_COUNTRY,
   course_ids: [] as number[],
   branch_id: 0,
   counsellor_id: 0,
@@ -254,6 +258,8 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
       qualification: lead.qualification || '',
       percentage_gpa: lead.percentage_gpa || '',
       entrance_score: lead.entrance_score || '',
+      occupation: lead.occupation || 'Student',
+      country: lead.country || DEFAULT_COUNTRY,
       course_ids: lead.course_ids?.length ? lead.course_ids : [lead.course_id],
       branch_id: lead.branch_id || 0,
       counsellor_id: lead.counsellor_id || 0,
@@ -872,6 +878,20 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                     />
                   </div>
                   <div>
+                    <label htmlFor="lead-country" className="block mb-1 font-medium">Country</label>
+                    <select
+                      id="lead-country"
+                      value={form.country}
+                      onChange={(e) => setForm({ ...form, country: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    >
+                      {!COUNTRIES.includes(form.country) && <option value={form.country}>{form.country}</option>}
+                      {COUNTRIES.map((country) => (
+                        <option key={country} value={country}>{country}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
                     <label className="block mb-1 font-medium">Gender</label>
                     <select
                       value={form.gender}
@@ -882,6 +902,24 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                       <option value="Male">Male</option>
                       <option value="Other">Other</option>
                     </select>
+                  </div>
+                  <div className="sm:col-span-3" role="group" aria-label="Occupation">
+                    <div className="mb-1 font-medium">
+                      Occupation <span className="font-normal text-slate-500">(optional; defaults to Student)</span>
+                    </div>
+                    <div className="flex flex-wrap gap-4">
+                      {(['Student', 'Working Professional'] as const).map((option) => (
+                        <label key={option} className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.occupation === option}
+                            // Only one applies at a time; clearing a box falls back to Student
+                            onChange={(e) => setForm({ ...form, occupation: e.target.checked ? option : 'Student' })}
+                          />
+                          {option}
+                        </label>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>

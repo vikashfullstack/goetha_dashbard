@@ -305,6 +305,14 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                       <div className="mt-0.5">{data.lead.guardian_name || '—'} {data.lead.guardian_phone ? `(${data.lead.guardian_phone})` : ''}</div>
                     </div>
                     <div>
+                      <div className="text-[10px] uppercase text-slate-500">Country</div>
+                      <div className="mt-0.5">{data.lead.country}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase text-slate-500">Occupation</div>
+                      <div className="mt-0.5">{data.lead.occupation}</div>
+                    </div>
+                    <div>
                       <div className="text-[10px] uppercase text-slate-500">Qualification</div>
                       <div className="mt-0.5">{data.lead.qualification || '—'} {data.lead.percentage_gpa ? `· ${data.lead.percentage_gpa}` : ''}</div>
                     </div>

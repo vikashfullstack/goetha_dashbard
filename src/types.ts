@@ -108,6 +108,8 @@ export interface Campaign {
   status: string;
 }
 
+export type Occupation = 'Student' | 'Working Professional';
+
 export interface LeadRecord {
   id: number;
   student_id: number;
@@ -127,6 +129,8 @@ export interface LeadRecord {
   qualification: string | null;
   percentage_gpa: string | null;
   entrance_score: string | null;
+  occupation: Occupation;
+  country: string;
 
   stage: PipelineStage;
   priority: PriorityLevel;

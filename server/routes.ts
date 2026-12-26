@@ -657,7 +657,7 @@ export function createApiRouter(): Router {
         l.*,
         s.student_uid, s.full_name, s.email, s.phone, s.alt_phone, s.dob, s.gender,
         s.city, s.state, s.guardian_name, s.guardian_phone, s.guardian_relation,
-        s.previous_institution, s.qualification, s.percentage_gpa, s.entrance_score,
+        s.previous_institution, s.qualification, s.percentage_gpa, s.entrance_score, s.occupation, s.country,
         COALESCE(${LEAD_COURSE_NAMES_SQL}, c.name) as course_name, ${LEAD_COURSE_IDS_SQL} as course_ids,
         c.code as course_code, c.tuition_fee, c.image_url as course_image,
         b.name as branch_name,
@@ -781,7 +781,7 @@ export function createApiRouter(): Router {
     }
 
     // Match an explicitly requested course. Contacts without a valid course choice
-    // belong to the undecided bucket instead of being assigned the first catalog course.
+    // belong to the NOT SPECIFIED bucket instead of being assigned the first catalog course.
     let course: { id: number; name: string } | undefined;
     if (courseInput) {
       course = (/^\d+$/.test(courseInput)
@@ -798,9 +798,9 @@ export function createApiRouter(): Router {
         if (!course) {
           const created = await db.prepare(`
             INSERT INTO courses (code, name, department, degree_level, duration, tuition_fee, seats_total, image_url, branch_id, is_active, is_sample)
-            VALUES (?, 'Undecided', 'Unclassified enquiry', 'Course to be confirmed', 'TBC', 0, 0, NULL, ?, 1, 0)
+            VALUES (?, 'NOT SPECIFIED', 'Unclassified enquiry', 'Course to be confirmed', 'TBC', 0, 0, NULL, ?, 1, 0)
           `).run(undecidedCode, branch.id);
-          course = { id: created.lastInsertRowid, name: 'Undecided' };
+          course = { id: created.lastInsertRowid, name: 'NOT SPECIFIED' };
         }
       }
     }
@@ -905,8 +905,8 @@ export function createApiRouter(): Router {
           student_uid, full_name, email, phone, alt_phone, dob, gender, city, state,
           guardian_name, guardian_phone, guardian_relation,
           previous_institution, qualification, percentage_gpa, entrance_score,
-          is_sample, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          occupation, country, is_sample, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         uid, fullName, email, phone,
         body.alt_phone ? String(body.alt_phone) : null,
@@ -921,6 +921,8 @@ export function createApiRouter(): Router {
         body.qualification ? String(body.qualification) : null,
         body.percentage_gpa ? String(body.percentage_gpa) : null,
         body.entrance_score ? String(body.entrance_score) : null,
+        body.occupation === 'Working Professional' ? 'Working Professional' : 'Student',
+        String(body.country ?? '').trim().slice(0, 100) || 'India',
         isSample, now, now
       )).lastInsertRowid;
 
@@ -1005,6 +1007,8 @@ export function createApiRouter(): Router {
           qualification = ?,
           percentage_gpa = ?,
           entrance_score = ?,
+          occupation = COALESCE(?, occupation),
+          country = COALESCE(?, country),
           updated_at = ?
         WHERE id = ?
       `).run(
@@ -1023,6 +1027,8 @@ export function createApiRouter(): Router {
         body.qualification ? String(body.qualification) : null,
         body.percentage_gpa ? String(body.percentage_gpa) : null,
         body.entrance_score ? String(body.entrance_score) : null,
+        ['Student', 'Working Professional'].includes(String(body.occupation)) ? String(body.occupation) : null,
+        String(body.country ?? '').trim().slice(0, 100) || null,
         now,
         existing.student_id
       );
@@ -1227,7 +1233,7 @@ export function createApiRouter(): Router {
     const lead = await db.prepare(`
       SELECT l.*, s.student_uid, s.full_name, s.email, s.phone, s.alt_phone, s.dob, s.gender,
              s.city, s.state, s.guardian_name, s.guardian_phone, s.guardian_relation,
-             s.previous_institution, s.qualification, s.percentage_gpa, s.entrance_score,
+             s.previous_institution, s.qualification, s.percentage_gpa, s.entrance_score, s.occupation, s.country,
              COALESCE(${LEAD_COURSE_NAMES_SQL}, c.name) as course_name, ${LEAD_COURSE_IDS_SQL} as course_ids,
              c.code as course_code, c.tuition_fee, c.image_url as course_image,
              b.name as branch_name, u.full_name as counsellor_name,

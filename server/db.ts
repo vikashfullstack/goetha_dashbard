@@ -411,6 +411,10 @@ export async function initDatabase(): Promise<void> {
     ALTER TABLE leads ALTER COLUMN branch_id DROP NOT NULL;
     ALTER TABLE leads ALTER COLUMN source_id DROP NOT NULL;
     ALTER TABLE leads ALTER COLUMN session_id DROP NOT NULL;
+    UPDATE courses SET name = 'NOT SPECIFIED' WHERE code = 'CONTACT-UNDECIDED' AND name = 'Undecided';
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS occupation TEXT NOT NULL DEFAULT 'Student'
+      CHECK (occupation IN ('Student', 'Working Professional'));
+    ALTER TABLE students ADD COLUMN IF NOT EXISTS country TEXT NOT NULL DEFAULT 'India';
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS created_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
     UPDATE leads l SET created_by = h.changed_by_user_id
       FROM admission_history h
